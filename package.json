@@ -1,40 +1,19 @@
 {
-  "name": "home-expense-tracker",
-  "version": "0.1.0",
+  "name": "home-expense-v3-dev",
+  "version": "3.0.0",
   "private": true,
-  "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "next lint"
+  "type": "module",
+  "engines": {
+    "node": ">=22"
   },
-  "dependencies": {
-    "@chakra-ui/icons": "^2.2.4",
-    "@chakra-ui/next-js": "^2.4.2",
-    "@chakra-ui/react": "^2.10.9",
-    "@emotion/react": "^11.14.0",
-    "@emotion/styled": "^11.14.1",
-    "@reactour/tour": "^3.8.0",
-    "@supabase/ssr": "^0.6.1",
-    "@supabase/supabase-js": "^2.50.2",
-    "chart.js": "^4.5.0",
-    "date-fns": "^4.1.0",
-    "framer-motion": "^12.20.2",
-    "lucide-react": "^0.525.0",
-    "next": "15.3.4",
-    "react": "^19.0.0",
-    "react-calendar": "^6.0.0",
-    "react-chartjs-2": "^5.3.0",
-    "react-dom": "^19.0.0",
-    "react-icons": "^5.5.0"
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "services:stop": "docker compose stop postgres mailpit",
+    "db:migrate": "node scripts/python.mjs -m alembic upgrade head",
+    "db:checkpoints": "node scripts/python.mjs -m app.agents.checkpoints",
+    "test:dev": "node --test scripts/tests/*.test.mjs"
   },
   "devDependencies": {
-    "@eslint/eslintrc": "^3",
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "15.3.4",
-    "typescript": "^5"
+    "concurrently": "10.0.7"
   }
 }

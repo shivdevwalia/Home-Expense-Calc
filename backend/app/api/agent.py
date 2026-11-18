@@ -1,0 +1,270 @@
+import secrets
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.types import Command
+from langsmith import tracing_context
+from pydantic import Field
+from sqlalchemy import and_, or_, select
+
+from app.agents.actions import ApprovalDecision
+from app.agents.approvals import ApprovalService
+from app.agents.checkpoints import saver, workflow_lock
+from app.agents.graph import build_graph
+from app.api.dependencies import service
+from app.core.config import settings
+from app.models.tables import Approval, Conversation, Message
+from app.schemas.household import Input
+from app.services.household import HouseholdService
+from app.services.rate_limit import limit
+
+router = APIRouter(prefix="/ai", tags=["assistant"])
+
+
+class ChatInput(Input):
+    request_id: UUID
+    content: str = Field(min_length=1, max_length=4000)
+
+
+def graph_config(s, conversation):
+    return {
+        "configurable": {"thread_id": f"household:{s.scope}:conversation:{conversation}"},
+        "recursion_limit": 24,
+    }
+
+
+def public_state(graph, config):
+    state = graph.get_state(config).values
+    if state.get("proposal"):
+        return {
+            "answer": "Review the exact changes below. No financial changes have been made.",
+            "approval": state["proposal"],
+            "outcome": None,
+            "evidence": state.get("evidence", []),
+        }
+    answer = next(
+        (
+            m.content
+            for m in reversed(state.get("messages", []))
+            if isinstance(m, AIMessage) and isinstance(m.content, str) and m.content
+        ),
+        "Review the proposed changes below.",
+    )
+    return {
+        "answer": answer,
+        "approval": state.get("proposal"),
+        "outcome": state.get("outcome"),
+        "evidence": state.get("evidence", []),
+    }
+
+
+@router.get("/status")
+def status(s: HouseholdService = Depends(service, scope="function")):
+    enabled = bool(settings().openai_api_key.get_secret_value() and settings().openai_model)
+    return {"configured": enabled, "model": settings().openai_model or None}
+
+
+@router.get("/conversations")
+def conversations(s: HouseholdService = Depends(service, scope="function")):
+    return [
+        {"id": str(c.id), "title": c.title}
+        for c in s.db.scalars(
+            select(Conversation)
+            .where(Conversation.household_id == s.scope)
+            .order_by(Conversation.created_at.desc())
+            .limit(50)
+        )
+    ]
+
+
+@router.post("/conversations", status_code=201)
+def start(s: HouseholdService = Depends(service, scope="function")):
+    record = Conversation(household_id=s.scope)
+    s.db.add(record)
+    s.db.flush()
+    return {"id": str(record.id), "title": record.title}
+
+
+@router.get("/conversations/{identifier}")
+def history(
+    identifier: UUID,
+    before: UUID | None = None,
+    s: HouseholdService = Depends(service, scope="function"),
+):
+    s.get(Conversation, identifier)
+    query = select(Message).where(
+        Message.household_id == s.scope, Message.conversation_id == identifier
+    )
+    if before:
+        cursor = s.get(Message, before)
+        if cursor.conversation_id != identifier:
+            raise HTTPException(404, "Record not found")
+        query = query.where(
+            or_(
+                Message.created_at < cursor.created_at,
+                and_(Message.created_at == cursor.created_at, Message.id < cursor.id),
+            )
+        )
+    newest = s.db.scalars(
+        query.order_by(Message.created_at.desc(), Message.id.desc()).limit(100)
+    ).all()
+    messages = list(reversed(newest))
+    pending = s.db.scalar(
+        select(Approval)
+        .where(
+            Approval.household_id == s.scope,
+            Approval.conversation_id == identifier,
+            Approval.status == "pending",
+        )
+        .order_by(Approval.created_at.desc())
+        .limit(1)
+    )
+    return {
+        "messages": [{"id": str(m.id), "role": m.role, "content": m.content} for m in messages],
+        "older_cursor": str(messages[0].id) if len(messages) == 100 else None,
+        "approval": ApprovalService(s).present(pending) if pending else None,
+    }
+
+
+@router.post("/conversations/{identifier}/messages")
+def chat(
+    identifier: UUID, body: ChatInput, s: HouseholdService = Depends(service, scope="function")
+):
+    if not settings().openai_api_key.get_secret_value() or not settings().openai_model:
+        raise HTTPException(503, "Configure the backend OpenAI key and OPENAI_MODEL first")
+    limit(s.db, "ai-user:" + str(s.user.id), 20)
+    s.get(Conversation, identifier, lock=True)
+    config = graph_config(s, identifier)
+    with (
+        workflow_lock(s.scope, identifier),
+        tracing_context(enabled=False),
+        saver() as checkpointer,
+    ):
+        graph = build_graph(s, identifier, checkpointer)
+        snapshot = graph.get_state(config)
+        previous = s.db.scalar(
+            select(Message).where(
+                Message.household_id == s.scope,
+                Message.id == body.request_id,
+                Message.conversation_id == identifier,
+            )
+        )
+        if previous and previous.content != body.content:
+            raise HTTPException(409, "Message retry must have the same content")
+        if snapshot.values.get("request_id") == str(body.request_id):
+            if not snapshot.next or snapshot.values.get("proposal"):
+                return public_state(graph, config)
+            raise HTTPException(
+                409, "The prior request was interrupted. Resume that workflow first."
+            )
+        if snapshot.next:
+            raise HTTPException(409, "Approve or cancel pending changes before another message")
+        if not previous:
+            s.db.add(
+                Message(
+                    id=body.request_id,
+                    household_id=s.scope,
+                    conversation_id=identifier,
+                    role="user",
+                    content=body.content,
+                )
+            )
+            s.db.commit()
+        graph.invoke(
+            {
+                "messages": [HumanMessage(id=str(body.request_id), content=body.content)],
+                "steps": 0,
+                "evidence": [],
+                "proposal": None,
+                "outcome": None,
+                "request_id": str(body.request_id),
+            },
+            config,
+        )
+        result = public_state(graph, config)
+        s.db.add(
+            Message(
+                household_id=s.scope,
+                conversation_id=identifier,
+                role="assistant",
+                content=result["answer"],
+            )
+        )
+        s.db.commit()
+        return result
+
+
+@router.post("/approvals/{identifier}")
+def decide(
+    identifier: UUID,
+    body: ApprovalDecision,
+    s: HouseholdService = Depends(service, scope="function"),
+):
+    approval = s.get(Approval, identifier)
+    if approval.user_id != s.user.id:
+        raise HTTPException(404, "Record not found")
+    if not secrets.compare_digest(approval.digest, body.digest):
+        raise HTTPException(403, "Approval does not match the exact reviewed changes")
+    config = graph_config(s, approval.conversation_id)
+    with (
+        workflow_lock(s.scope, approval.conversation_id),
+        tracing_context(enabled=False),
+        saver() as checkpointer,
+    ):
+        # No model call happens when resuming an approval; graph execution is deterministic.
+        graph = build_graph(s, approval.conversation_id, checkpointer)
+        snapshot = graph.get_state(config)
+        if not snapshot.next:
+            return {"outcome": ApprovalService(s).execute(identifier, body.digest, body.approved)}
+        if snapshot.values.get("proposal", {}).get("approval") != str(identifier):
+            raise HTTPException(409, "This approval does not belong to the pending workflow")
+        graph.invoke(
+            Command(
+                resume={
+                    "approval": str(identifier),
+                    "digest": body.digest,
+                    "approved": body.approved,
+                }
+            ),
+            config,
+        )
+        result = public_state(graph, config)
+        s.db.add(
+            Message(
+                household_id=s.scope,
+                conversation_id=approval.conversation_id,
+                role="assistant",
+                content=result["answer"],
+            )
+        )
+        s.db.commit()
+        return result
+
+
+@router.post("/conversations/{identifier}/resume")
+def resume(identifier: UUID, s: HouseholdService = Depends(service, scope="function")):
+    limit(s.db, "ai-user:" + str(s.user.id), 20)
+    s.get(Conversation, identifier)
+    config = graph_config(s, identifier)
+    with (
+        workflow_lock(s.scope, identifier),
+        tracing_context(enabled=False),
+        saver() as checkpointer,
+    ):
+        graph = build_graph(s, identifier, checkpointer)
+        snapshot = graph.get_state(config)
+        if snapshot.next and not snapshot.values.get("proposal"):
+            graph.invoke(None, config)
+            result = public_state(graph, config)
+            s.db.add(
+                Message(
+                    household_id=s.scope,
+                    conversation_id=identifier,
+                    role="assistant",
+                    content=result["answer"],
+                )
+            )
+        result = public_state(graph, config)
+        s.db.commit()
+        return result

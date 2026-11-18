@@ -1,0 +1,75 @@
+@import "tailwindcss";
+:root {
+  --background: #f6f7f1;
+  --foreground: #263c2f;
+  --primary: #294335;
+  --border: #e3e7dc;
+  --radius: 0.75rem;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+}
+button,
+a,
+input,
+select {
+  outline-offset: 4px;
+}
+input,
+select {
+  width: 100%;
+  border: 1px solid #dce3d3;
+  padding: 12px;
+  border-radius: 8px;
+  background: white;
+  font: inherit;
+}
+label {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+button {
+  cursor: pointer;
+}
+a {
+  text-decoration: none;
+  color: inherit;
+}
+.card {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: white;
+  padding: 24px;
+}
+.muted {
+  color: #7d8977;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  font-size: 10px;
+  color: #849477;
+  font-weight: 700;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 32px;
+  letter-spacing: -1.2px;
+}
+h2 {
+  font-size: 18px;
+  letter-spacing: -0.4px;
+}

@@ -1,167 +1,206 @@
-# 💰 Indian Household Expense Tracker (Full Stack)
+# 💰 Household Expense Tracker — Version 3
 
-A full-stack expense tracking platform designed for Indian households.  
-It helps you manage **monthly expenses**, **household help salaries**, **advances**, **absences**, **overdue payments**, and **detailed reports** — all in one place.  
+A full-stack expense tracking platform for managing household finances. Manage **monthly expenses**, **household help salaries**, **advances**, **absences**, **unpaid bills**, and **detailed reports** in one place.
 
-Built with **Next.js**, **Supabase**, and **Chakra UI**, **real-time alerts**, **interactive charts**, and a **Chatling AI assistant** that can answer questions about the web app in natural language.  
+Version 3 combines a **Next.js / React / TypeScript** frontend, a **Python / FastAPI** backend, **PostgreSQL**, and an integrated **LangGraph assistant powered by OpenAI**. Ask questions about your finances and review proposed changes before approving them.
 
 ---
 
-## 🌐 Live Demo
+## 🆕 What's New in Version 3
 
-🔗 [hxcal.com (Next.js)](https://www.hxcal.com/)  
+- **Dedicated Python backend:** FastAPI, Pydantic validation, SQLAlchemy, and Alembic migrations.
+- **Normalized PostgreSQL records:** household-scoped access, decimal financial calculations, and transactional updates.
+- **Integrated financial assistant:** household queries, comparisons, and proposals using the same services as the app.
+- **Explicit approval controls:** inspect exact changes and salary consequences before approving or cancelling.
+- **Persistent AI workflows:** PostgreSQL-backed LangGraph checkpoints support interrupted conversations and resumption.
+- **Safer retries:** version checks, row locks, and idempotent action receipts protect against stale proposals and repeated execution.
+- **Updated interface:** Tailwind CSS, reusable UI components, Recharts visualizations, and responsive navigation.
+- **Independent authentication:** Python-managed sessions, Argon2id password hashing, CSRF protection, and email recovery.
 
+V3 runs independently of Supabase, Chakra UI, Google Sheets, and Chatling, which appeared in the earlier version's README.
+
+---
+
+## 🌐 Run Locally
+
+**V3 has been implemented and tested locally; it has not been deployed.** The earlier [hxcal.com website](https://www.hxcal.com/) is a separate deployment and does not represent this V3 code.
+
+After completing first-time setup, start Docker Desktop or Docker Engine and run:
+
+```sh
+npm run dev
+```
+
+- **Web app:** http://localhost:3000
+- **Backend API docs:** http://127.0.0.1:8000/docs
+- **Local password-recovery inbox:** http://localhost:8025
+
+The launcher starts PostgreSQL and Mailpit in Docker, then runs Next.js and FastAPI locally with hot reload. Press **Ctrl+C** to stop the app servers. Run `npm run services:stop` to stop the containers while retaining database records.
 
 ---
 
 ## 🛠️ Tech Stack
 
-**Frontend:**
-- Next.js (React)
-- Chakra UI
-- Chartjs (charts & graphs)
-
-**Backend:**
-- Supabase (PostgreSQL + Auth + RLS)
-- Supabase Functions & Scheduled Edge Functions
-
-**Integrations:**
-- Google Sheets API (data sync)
-- Chatling AI Assistant (personalized Q&A)
+| Layer | Technologies |
+| --- | --- |
+| Frontend | Next.js App Router, React 19, TypeScript, Tailwind CSS, Radix UI primitives, Lucide icons |
+| Charts | Recharts |
+| Backend | Python 3.12/3.13, FastAPI, Pydantic, Uvicorn |
+| Database | PostgreSQL 17, SQLAlchemy, psycopg, Alembic |
+| Authentication | Argon2id, cookie sessions, CSRF protection, SMTP recovery |
+| AI assistant | LangGraph, LangChain OpenAI integration, PostgreSQL checkpoints |
+| Development | Docker Compose, Mailpit, npm, uv |
+| Verification | Pytest, Ruff, Vitest, TypeScript, Playwright, GitHub Actions workflow |
 
 ---
 
 ## ✅ Features
 
-### 👥 Authentication & Access
-- Email/password sign-up & login via Supabase Auth
-- Row Level Security to isolate each user’s data
+### 👥 Authentication & Profiles
+
+- Email/password signup and login with household-scoped records.
+- Server-managed sessions and protected mutations.
+- Email password reset with session revocation.
+- Profile and avatar management.
 
 ### 📊 Expense Tracking
-- Track expenses by **category** and **subcategory**
-- Categories include **Household Help**, **Utilities**, etc.
-- Salaries for household help are recorded as expenses
 
-### 📅 Absences & Salary Deduction
-- Record absences per person
-- Option to **deduct salary for absences** (auto-adjusts monthly salary)
-- View absence history for the last 6 months (line chart with month-year format)
-- Alerts if someone has more than **2 absences** in a month
+- Track monthly expenses by **category** and **subcategory**.
+- Review household help, utility bills, and other household spending.
+- Replace existing monthly amounts through the normal expense form; AI proposals distinguish replacement from adding an increment.
+- Keep financial calculations in the backend using decimal amounts.
 
-### 💵 Advances Handling
-- Record salary advances for workers
-- Auto-adjust monthly salary after deductions
-- Integrated into **HelpNavbar**
+### 📅 Household Help, Attendance & Salaries
 
-### 📦 Overdue Payments
-- Track overdue payments for:
-  - **Household Help** → `Name - Role`
-  - **Utilities** → Subcategory name (e.g., Electricity)
-- Automatically add overdue payment entries when:
-  - A new household help is added  
-  - A new utility expense is added  
-- Monthly scheduled function to carry forward unpaid dues
-- Overdue section includes:
-  - **Summary cards** → Total, 0–30 days, 30–60 days overdue
-  - Grouped & collapsible lists
-  - Paid/unpaid toggle with dynamic updates
-  - Separate section for paid overdue payments
+- Add staff by name, role, and monthly base salary.
+- Record absences with an optional salary deduction and review attendance history.
+- Calculate deductions using the selected month's actual calendar days.
+- View base salary, deductible absences, advances, and remaining salary separately.
+- Review individual salary history and manage monthly staff records.
+
+### 💵 Salary Advances
+
+- Record advances against a lasting staff identity.
+- Include recorded advances when calculating remaining salary, clamped at zero.
+- Advances accumulate across dates; they do not automatically reset or settle each month.
+
+### 📦 Bills & Payment Tracking
+
+- Track household help and utility obligations, with paid and unpaid views.
+- Review outstanding totals and payment aging summaries.
+- Mark obligations paid without removing the underlying expense from reports.
+- Preserve original obligation amounts after later expense, salary, attendance, or advance edits.
 
 ### 📈 Reports & Charts
-- Monthly expense view by year
-- Category-wise and subcategory-wise breakdown for any month/year
-- Interactive charts:
-  - Click bar chart month → category pie chart → subcategory pie chart
-- Powered by Supabase functions with `auth.user` context
+
+- Review monthly spending by year, category, and subcategory.
+- Explore interactive dashboard drilldowns and report selections.
+- Compare periods and review staff salary and attendance history.
 
 ### 🚨 Alerts
-- Show at top of dashboard when:
-  - Current month’s expenses exceed **15%** of last month’s  
-  - A person has **more than 2 absences** this month  
 
-### 🧭 HelpNavbar
-- Dropdown to select role/subcategory (e.g., Maid, Driver)
-- Lists people under selected role in a styled format
-- Manages salary, absences, and advances in one place
+- Flag spending increases greater than **15%** when the previous month's spending is positive.
+- Highlight staff with **more than two absences** in a month.
+- Review and dismiss alerts from the dashboard.
 
+### 🤖 Integrated AI Assistant
 
-
-
-## 📸 Screenshots
-
-### 🏠 Main Dashboard  
-Landing page showing expense summary, alerts, and quick stats.  
-![Dashboard]<img width="2546" height="1263" alt="dashboard png" src="https://github.com/user-attachments/assets/285fe040-ad9b-49cb-b84b-3f99c3832bba" />
-
+- Ask household finance questions and compare periods in natural language.
+- Prepare expense updates, staff creation, salary changes, advances, attendance edits, and bill payments.
+- Review **before/after values**, affected records, and salary or payment consequences.
+- Approve or cancel through dedicated controls; typing “yes” in chat does not authorize a financial write.
+- Apply approved compound changes atomically, with up to eight actions per proposal.
+- Resume persisted conversations and pending approvals; expired or stale proposals require renewed review.
+- Use ordinary finance features without an OpenAI key. Chat requires a private backend key and sends selected household context to the configured provider.
 
 ---
 
-### 📊 Category & Subcategory View  
-Breakdown of expenses by category and subcategory.  
-![Category & Subcategory]<img width="1930" height="933" alt="pie png" src="https://github.com/user-attachments/assets/17bc3bff-36f0-45d6-a6f4-66808ab165dc" />
+## 🚀 First-Time Setup
 
-)
+Requirements: **Node.js 22+**, **Python 3.12 or 3.13**, **uv**, and **Docker Compose v2** supporting `up --wait`.
 
----
+```sh
+git clone https://github.com/shivdevwalia/Home-Expense-Calc.git
+cd Home-Expense-Calc
+npm ci
+npm --prefix frontend ci
+uv sync --project backend --frozen --python 3.12 --no-python-downloads
+```
 
-### 📅 Absences (Last 6 Months)  
-Absence tracking for each household help member over the last six months.  
-![Absences 6 Months]<img width="1986" height="1072" alt="absencechart png" src="https://github.com/user-attachments/assets/4f63df3b-c59e-4b22-902e-66f385bb9c15" />
+Use an installed compatible Python interpreter. On an existing checkout, reuse `backend/.venv`; see the [development guide](DEVELOPMENT.md) before changing its environment.
 
+Create `.env` from `.env.example` **only if `.env` does not already exist**:
 
----
+```powershell
+# Windows PowerShell
+Copy-Item .env.example .env
+```
 
-### 👥 Household Help Overview  
-List of all household help with quick info and actions.  
-![Household Help Overview]<img width="2559" height="1230" alt="overview png" src="https://github.com/user-attachments/assets/871eb012-9daa-49cd-ab4c-0797d43ca457" />
+```sh
+# macOS / Linux
+cp .env.example .env
+```
 
+Review the local configuration, start Docker, and initialize the database:
 
----
+```sh
+docker compose up -d --wait --wait-timeout 90 postgres mailpit
+npm run db:migrate
+npm run db:checkpoints
+npm run dev
+```
 
-### 🧍 Individual Person Page  
-Detailed view for a single household help member.  
-![Individual Person]<img width="1989" height="850" alt="person png" src="https://github.com/user-attachments/assets/92333bf4-83bf-4f50-a172-cfbfb10a242f" />
+For chat, set `OPENAI_API_KEY` in the private root `.env` and restart the backend. `OPENAI_MODEL` defaults to `gpt-4.1-mini`. Keep keys server-side; never use a `NEXT_PUBLIC_` variable for secrets.
 
-
----
-
-### ➕ Adding Absences  
-Form to add and record absences for household help.  
-![Add Absence]<img width="1961" height="928" alt="addabsence png" src="https://github.com/user-attachments/assets/4ba0cc31-9f4d-4c93-80dd-e2b53437606a" />
-
-
----
-
-### 💰 Salary View  
-Monthly salary details and payment tracking for household help.  
-![Salary View]<img width="1902" height="1024" alt="salary png" src="https://github.com/user-attachments/assets/58d018f0-986b-4dc5-a050-36d1af46c828" />
-
-
-
-### 📝 Add Expenses Form  
-Form to add new expenses with category, subcategory, and amount.  
-![Add Expenses]<img width="1402" height="778" alt="Screenshot 2025-08-15 172052" src="https://github.com/user-attachments/assets/9434df6d-80e9-40a9-bbce-89c8b70789f8" />
-
+The launcher does not install dependencies, run migrations, or seed records automatically. See [DEMO.md](DEMO.md) for optional synthetic demo data and [DEVELOPMENT.md](DEVELOPMENT.md) for platform-specific commands and troubleshooting.
 
 ---
 
-### 📆 Monthly Expense Breakdown  
-Chart showing monthly expenses per category for a selected year.  
-![Monthly Expense Breakdown]<img width="1975" height="798" alt="Screenshot 2025-08-15 172136" src="https://github.com/user-attachments/assets/fff86073-67f0-421d-9be4-73143a802ddc" />
+## 🧪 Testing & Verification
 
+```sh
+# Development launcher tests
+npm run test:dev
+
+# Frontend component tests and TypeScript
+npm --prefix frontend test
+npm --prefix frontend run typecheck
+```
+
+From `backend/`, after installing dependencies:
+
+```sh
+uv run ruff check app tests
+uv run ruff format --check app tests
+uv run pytest -q
+```
+
+Backend integration tests require real local PostgreSQL and an explicitly configured `TEST_DATABASE_URL`; they use disposable test schemas. Browser workflows use Playwright. See the [development guide](DEVELOPMENT.md) for database, build, and browser verification commands.
+
+Deterministic assistant tests use model stand-ins. Separate sampled live-provider results are documented in [Live AI Verification](docs/LIVE-AI-VERIFICATION.md). Public deployment, independent security/accessibility review, load testing, and backup restoration checks remain separate readiness steps; see [Readiness](docs/READINESS.md).
 
 ---
 
-### 🚨 Overdue Payments  
-List of unpaid household help salaries and utility bills with payment status.  
-![Overdue Payments]<img width="2037" height="1118" alt="Screenshot 2025-08-15 172204" src="https://github.com/user-attachments/assets/964d1182-3ddb-4190-bfb8-4aeea32fac6a" />
+## 📂 Project Structure
 
+```text
+backend/             FastAPI routes, financial services, AI workflows, migrations, tests
+frontend/            Next.js interface, charts, chat, approval cards, component/browser tests
+scripts/             Local development launcher and Python command helpers
+docs/                Architecture, AI, migration, operations, and verification notes
+.github/workflows/   Automated verification workflow
+compose.yaml         Local PostgreSQL and Mailpit services
+```
 
----
+## 📚 Documentation
 
-### 🔐 Sign-In Page  
-Login with email/password or Google account.  
-![Sign In]<img width="1089" height="1085" alt="Screenshot 2025-08-15 172552" src="https://github.com/user-attachments/assets/4216b0a3-5f89-44ca-9d3b-21e57d77d7be" />
+- [Development & Troubleshooting](DEVELOPMENT.md)
+- [Local Demo](DEMO.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [AI Workflows & Approval Design](docs/AI.md)
+- [Financial Rules & Compatibility](docs/PARITY-AND-RISKS.md)
+- [V2 Migration](docs/MIGRATION.md) — read-only review first; imports require an explicit apply command.
+- [Operations & Deployment Preparation](docs/OPERATIONS.md)
+- [Implementation Record](PROGRESS.md)
 
-
-
+Current limits include no automatic month rollover, recurring bills, advance settlement, shared-household roles, partial payments, or payment undo. Review the documented financial rules before importing data or relying on the app for public use.

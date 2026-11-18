@@ -1,0 +1,114 @@
+name: V3 verification
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  development-tooling:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm run test:dev
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: home_expense
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: home_expense_v3
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U home_expense -d home_expense_v3"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://home_expense:ci-only-password@127.0.0.1:5432/home_expense_v3
+      TEST_DATABASE_URL: postgresql+psycopg://home_expense:ci-only-password@127.0.0.1:5432/home_expense_v3
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+      - run: uv sync --frozen
+      - run: uv run ruff check app tests
+      - run: uv run ruff format --check app tests
+      - run: uv run alembic upgrade head
+      - run: uv run alembic check
+      - run: uv run pytest -q
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+  end-to-end:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: home_expense
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: home_expense_v3
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U home_expense -d home_expense_v3"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://home_expense:ci-only-password@127.0.0.1:5432/home_expense_v3
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+      - run: uv sync --project backend --frozen
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: |
+          uv run alembic upgrade head
+          uv run python -m app.agents.checkpoints
+          uv run python -m app.seed_demo
+          uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log > /tmp/v3-backend.log 2>&1 &
+        working-directory: backend
+      - run: npm run build
+        working-directory: frontend
+      - run: npm run start -- --hostname 127.0.0.1 > /tmp/v3-frontend.log 2>&1 &
+        working-directory: frontend
+      - run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/api/ready >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - run: npx playwright test
+        working-directory: frontend

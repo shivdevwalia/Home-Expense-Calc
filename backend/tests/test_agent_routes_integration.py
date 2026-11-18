@@ -1,0 +1,278 @@
+import os
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.postgres import PostgresSaver
+from psycopg.conninfo import make_conninfo
+from pydantic import SecretStr
+from sqlalchemy import func, select, text
+
+from app.core.config import settings
+from app.main import app
+from app.models.tables import Expense, Message
+
+pytestmark = pytest.mark.integration
+ORIGIN = {"origin": "http://localhost:3000"}
+
+
+@pytest.mark.parametrize("refuses_fresh_read", [False, True])
+def test_same_attendance_question_reloads_after_external_edit(
+    postgres, monkeypatch, refuses_fresh_read
+):
+    from app.agents.graph import ReadQuery
+
+    with TestClient(app) as client:
+        headers, conversation, _ = initialize(postgres, monkeypatch, client)
+        role = next(
+            s["id"]
+            for c in client.get("/api/catalog").json()
+            if c["name"] == "Household Help"
+            for s in c["subcategories"]
+            if s["name"] == "Cook"
+        )
+        person = client.post(
+            "/api/staff",
+            headers=headers,
+            json={"name": "Attendance Test", "role_id": role, "salary": "9000"},
+        ).json()
+        identity = person["identity"]
+        period = client.get("/api/staff").json()[0]["period"][:7]
+        days = [f"{period}-{d:02}" for d in [1, 2, 3]]
+        url = f"/api/staff/{identity}/attendance"
+        assert (
+            client.put(
+                url,
+                headers=headers,
+                json={
+                    "saved": {},
+                    "selected": days[:2],
+                    "visited_periods": [f"{period}-01"],
+                    "deduct_new": False,
+                },
+            ).status_code
+            == 200
+        )
+
+        def read(identifier):
+            return AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": identifier,
+                        "name": "read_household",
+                        "args": {"operation": "staff", "absences_more_than": 2},
+                    }
+                ],
+            )
+
+        responses = [read("attendance-1"), AIMessage(content="No one has more than two absences.")]
+        if refuses_fresh_read:
+            responses += [AIMessage(content="No one has more than two absences.")]
+        else:
+            responses += [
+                read("attendance-2"),
+                AIMessage(content="Attendance Test has 3 absences."),
+            ]
+        model = Model(responses)
+        monkeypatch.setattr("app.agents.graph.ChatOpenAI", lambda **kwargs: model)
+        chat_url = f"/api/ai/conversations/{conversation}/messages"
+        question = "Who was absent more than two days this month?"
+        first = client.post(
+            chat_url, headers=headers, json={"request_id": str(uuid4()), "content": question}
+        )
+        assert first.status_code == 200
+        assert first.json()["evidence"][0]["result"]["people"] == []
+        assert (
+            client.put(
+                url,
+                headers=headers,
+                json={
+                    "saved": {d: False for d in days[:2]},
+                    "selected": days,
+                    "visited_periods": [f"{period}-01"],
+                    "deduct_new": False,
+                },
+            ).status_code
+            == 200
+        )
+        second = client.post(
+            chat_url, headers=headers, json={"request_id": str(uuid4()), "content": question}
+        )
+        assert model.tool_choice == {"type": "function", "function": {"name": "read_household"}}
+        if refuses_fresh_read:
+            assert second.status_code == 503
+            assert "Could not verify current" in second.json()["detail"]
+            assert "No one" not in second.text
+        else:
+            assert second.status_code == 200, second.text
+            people = second.json()["evidence"][0]["result"]["people"]
+            assert len(people) == 1 and people[0]["calculation"]["absences"] == 3
+            assert people[0]["calculation"]["deductible_absences"] == 0
+            assert "Attendance Test" in second.json()["answer"]
+        # Old checkpoints remain readable, but the model sees the explicit new field name.
+        assert ReadQuery(operation="staff", minimum_absences=2).absences_more_than == 2
+        assert "absences_more_than" in ReadQuery.model_json_schema()["properties"]
+        assert "minimum_absences" not in ReadQuery.model_json_schema()["properties"]
+
+
+class Model:
+    def __init__(self, responses):
+        self.responses = list(responses)
+
+    def bind_tools(self, *args, **kwargs):
+        return self
+
+    def bind(self, **kwargs):
+        self.tool_choice = kwargs.get("tool_choice")
+        return self
+
+    def invoke(self, messages):
+        result = self.responses.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+def initialize(postgres, monkeypatch, client):
+    with postgres() as db:
+        schema = db.scalar(text("SELECT current_schema()"))
+    raw = make_conninfo(
+        os.environ["TEST_DATABASE_URL"].replace("postgresql+psycopg://", "postgresql://"),
+        options=f"-csearch_path={schema}",
+    )
+    monkeypatch.setattr("app.agents.checkpoints.conninfo", lambda schema="v3_agent": raw)
+    monkeypatch.setattr(settings(), "openai_api_key", SecretStr("synthetic-key-not-real"))
+    with PostgresSaver.from_conn_string(raw) as checkpointer:
+        checkpointer.setup()
+    result = client.post(
+        "/api/auth/signup",
+        headers=ORIGIN,
+        json={"email": "agent-api@example.com", "password": "agent-test-password"},
+    )
+    assert result.status_code == 201
+    headers = {**ORIGIN, "x-csrf-token": result.json()["csrf"]}
+    conversation = client.post("/api/ai/conversations", headers=headers).json()["id"]
+    sub = next(
+        s["id"]
+        for c in client.get("/api/catalog").json()
+        if c["name"] == "Food & Groceries"
+        for s in c["subcategories"]
+        if s["name"] == "Groceries"
+    )
+    return headers, conversation, sub
+
+
+def test_chat_retry_and_approval_are_exact_and_idempotent(postgres, monkeypatch):
+    with TestClient(app) as client:
+        headers, conversation, sub = initialize(postgres, monkeypatch, client)
+        model = Model(
+            [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "id": "change",
+                            "name": "prepare_changes",
+                            "args": {
+                                "actions": [
+                                    {
+                                        "kind": "increment_expense",
+                                        "subcategory_id": sub,
+                                        "amount": "2000",
+                                    }
+                                ]
+                            },
+                        }
+                    ],
+                )
+            ]
+        )
+        monkeypatch.setattr("app.agents.graph.ChatOpenAI", lambda **kwargs: model)
+        body = {"request_id": str(uuid4()), "content": "Add 2000 to groceries"}
+        first = client.post(
+            f"/api/ai/conversations/{conversation}/messages", headers=headers, json=body
+        )
+        assert first.status_code == 200, first.text
+        proposal = first.json()["approval"]
+        replay = client.post(
+            f"/api/ai/conversations/{conversation}/messages", headers=headers, json=body
+        )
+        assert replay.status_code == 200
+        assert replay.json()["approval"]["approval"] == proposal["approval"]
+        with postgres() as db:
+            assert db.scalar(select(Expense)) is None
+        url = f"/api/ai/approvals/{proposal['approval']}"
+        assert (
+            client.post(
+                url, headers=headers, json={"digest": "0" * 64, "approved": True}
+            ).status_code
+            == 403
+        )
+        decision = {"digest": proposal["digest"], "approved": True}
+        assert (
+            client.post(url, headers=headers, json=decision).json()["outcome"]["status"]
+            == "executed"
+        )
+        assert (
+            client.post(url, headers=headers, json=decision).json()["outcome"]["replayed"] is True
+        )
+        with postgres() as db:
+            assert db.scalar(select(Expense)).amount == 2000
+            assert (
+                db.scalar(select(func.count()).select_from(Message).where(Message.role == "user"))
+                == 1
+            )
+
+
+def test_model_failure_has_no_write_and_resume_persists_answer(postgres, monkeypatch):
+    with TestClient(app) as client:
+        headers, conversation, _ = initialize(postgres, monkeypatch, client)
+        models = iter(
+            [
+                Model([TimeoutError("do not expose provider internals")]),
+                Model([AIMessage(content="Please specify the month you want to inspect.")]),
+            ]
+        )
+        monkeypatch.setattr("app.agents.graph.ChatOpenAI", lambda **kwargs: next(models))
+        result = client.post(
+            f"/api/ai/conversations/{conversation}/messages",
+            headers=headers,
+            json={"request_id": str(uuid4()), "content": "Which month?"},
+        )
+        assert result.status_code == 500
+        assert "provider internals" not in result.text
+        resumed = client.post(f"/api/ai/conversations/{conversation}/resume", headers=headers)
+        assert resumed.status_code == 200, resumed.text
+        messages = client.get(f"/api/ai/conversations/{conversation}").json()["messages"]
+        assert messages[-1]["content"] == "Please specify the month you want to inspect."
+        with postgres() as db:
+            assert db.scalar(select(Expense)) is None
+
+
+def test_provider_auth_failure_is_actionable_redacted_and_resumable(postgres, monkeypatch):
+    from langchain_core.exceptions import ModelAuthenticationError
+
+    with TestClient(app) as client:
+        headers, conversation, _ = initialize(postgres, monkeypatch, client)
+        models = iter(
+            [
+                Model([ModelAuthenticationError("provider body contains private-test-secret")]),
+                Model([AIMessage(content="Your recorded spending is zero.")]),
+            ]
+        )
+        monkeypatch.setattr("app.agents.graph.ChatOpenAI", lambda **kwargs: next(models))
+        result = client.post(
+            f"/api/ai/conversations/{conversation}/messages",
+            headers=headers,
+            json={"request_id": str(uuid4()), "content": "What is my spending?"},
+        )
+        assert result.status_code == 503
+        assert "AI provider authentication failed" in result.json()["detail"]
+        assert "private-test-secret" not in result.text
+        with postgres() as db:
+            assert db.scalar(select(Expense)) is None
+        resumed = client.post(f"/api/ai/conversations/{conversation}/resume", headers=headers)
+        assert resumed.status_code == 200
+        assert resumed.json()["answer"] == "Your recorded spending is zero."
