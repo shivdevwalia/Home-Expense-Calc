@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "home-expense": {
+      "command": "uv",
+      "args": ["run", "--project", "mcp-server", "home-expense-mcp"],
+      "env": {
+        "HOME_EXPENSE_API_URL": "http://127.0.0.1:8000/api",
+        "HOME_EXPENSE_ORIGIN": "http://localhost:3000",
+        "HOME_EXPENSE_EMAIL": "${HOME_EXPENSE_EMAIL}",
+        "HOME_EXPENSE_PASSWORD": "${HOME_EXPENSE_PASSWORD}",
+        "HOME_EXPENSE_MCP_WRITES": "${HOME_EXPENSE_MCP_WRITES:-0}"
+      }
+    }
+  }
+}

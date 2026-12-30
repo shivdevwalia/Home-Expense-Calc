@@ -24,6 +24,10 @@ Important accounting rules are explicit: salary deductions use the selected mont
 
 Ordinary finance features work without an OpenAI key. Chat requires a private backend key and sends selected household context to the configured provider.
 
+## Use with AI agents (MCP)
+
+An optional MCP server in `mcp-server/` lets agents such as Claude Code query the app, with write access off by default. See [docs/MCP.md](docs/MCP.md).
+
 ## Stack
 
 | Layer | Technologies |
@@ -103,6 +107,7 @@ Deterministic assistant tests use model stand-ins. Separate sampled live-provide
 ```text
 backend/             API, financial services, assistant, migrations, tests
 frontend/            Interface, charts, chat, approval cards, browser tests
+mcp-server/          Optional MCP server for AI agents
 scripts/             Development launcher and Python command helpers
 docs/                Architecture, financial rules, operations, verification
 .github/workflows/   Automated verification configuration
@@ -115,6 +120,7 @@ compose.yaml         Local PostgreSQL and Mailpit
 - [Development and troubleshooting](DEVELOPMENT.md)
 - [Synthetic local demo](DEMO.md)
 - [AI workflow and approval design](docs/AI.md)
+- [MCP server for AI agents](docs/MCP.md)
 - [Architecture decisions](docs/ARCHITECTURE.md)
 - [Financial rules and compatibility](docs/PARITY-AND-RISKS.md)
 - [V2 migration](docs/MIGRATION.md)
