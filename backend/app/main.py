@@ -1,5 +1,7 @@
 import logging
 import uuid
+from contextlib import asynccontextmanager
+from threading import Thread
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -7,6 +9,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from app.api.agent import assistant_failed, warm_assistant
 from app.api.agent import router as agent_router
 from app.api.auth import router as auth_router
 from app.api.household import router as household_router
@@ -15,7 +18,15 @@ from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import settings
 from app.core.db import db_slot, session_factory
 
-app = FastAPI(title="Home Expense Calculator V3", version="3.0.0")
+
+@asynccontextmanager
+async def lifespan(app):
+    # Not awaited: the API answers while the assistant libraries load.
+    Thread(target=warm_assistant, name="warm-assistant", daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Home Expense Calculator V3", version="3.0.0", lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings().allowed_hosts)
 app.add_middleware(BodyLimitMiddleware)
 
@@ -69,6 +80,8 @@ def ready():
     try:
         with session_factory()() as db:
             db.execute(text("SELECT 1"))
+        if assistant_failed():
+            return JSONResponse({"status": "assistant unavailable"}, status_code=503)
         return {"status": "ready"}
     except Exception:
         return JSONResponse({"status": "database unavailable"}, status_code=503)

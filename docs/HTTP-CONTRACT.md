@@ -10,4 +10,4 @@ Financial clients may send a UUID `Idempotency-Key`. A receipt binds the authent
 
 AI routes are defined in `backend/app/api/agent.py`. Conversation IDs, message cursors, proposal IDs and approvals are scope-checked. Chat uses a client request UUID; retrying identical content does not create a second user turn. Approval requires the stored proposal ID, exact SHA-256 digest and strict boolean decision. A plain chat reply cannot approve. Financial execution has a unique receipt independent of graph checkpoint persistence.
 
-`GET /api/health` is liveness and `/api/ready` checks database availability. OpenAPI is the executable schema reference, not a claim of public integration stability. No bearer-token public API is provided.
+`GET /api/health` is liveness and `/api/ready` checks database availability. The assistant libraries load in the background after startup; if that load fails, `/api/ready` returns 503 `assistant unavailable` and assistant requests return 500. While they are still loading it reports ready. OpenAPI is the executable schema reference, not a claim of public integration stability. No bearer-token public API is provided.
