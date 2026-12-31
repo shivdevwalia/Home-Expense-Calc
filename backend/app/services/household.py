@@ -5,7 +5,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.tables import (
@@ -531,6 +531,50 @@ class HouseholdService:
                 "staff": staff,
             }
         )
+
+    def month_summaries(self, periods):
+        """The total, categories and expense amounts of report() for many months in two queries."""
+        expenses, summaries = {}, {}
+        for period, category, subcategory, amount in self.db.execute(
+            select(Expense.period, Category.name, Subcategory.name, Expense.amount)
+            .join(Subcategory, Expense.subcategory_id == Subcategory.id)
+            .join(Category, Subcategory.category_id == Category.id)
+            .where(Expense.household_id == self.scope, Expense.period.in_(periods))
+            .order_by(Category.name, Subcategory.name)
+        ):
+            expenses.setdefault(period, []).append(
+                {"category": category, "subcategory": subcategory, "amount": amount}
+            )
+        salaries = {
+            period: amount
+            for period, amount in self.db.execute(
+                select(StaffMonth.period, func.sum(StaffMonth.salary))
+                .where(
+                    StaffMonth.household_id == self.scope,
+                    StaffMonth.period.in_(periods),
+                    StaffMonth.active.is_(True),
+                )
+                .group_by(StaffMonth.period)
+            )
+        }
+        for period in periods:
+            items, salary_total = expenses.get(period, []), salaries.get(period, ZERO)
+            categories = {}
+            for item in items:
+                if item["amount"] > 0:
+                    categories[item["category"]] = (
+                        categories.get(item["category"], ZERO) + item["amount"]
+                    )
+            if salary_total > 0:
+                categories["Household Help"] = salary_total
+            summaries[period] = serial(
+                {
+                    "total": sum((x["amount"] for x in items), ZERO) + salary_total,
+                    "categories": chart_slices(categories),
+                    "expenses": items,
+                }
+            )
+        return summaries
 
     def dashboard(self):
         self.refresh_alerts()

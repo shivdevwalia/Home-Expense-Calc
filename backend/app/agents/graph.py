@@ -184,15 +184,16 @@ def run_read(service: HouseholdService, query: ReadQuery):
         }
     if not query.periods:
         raise HTTPException(422, "Supply the accounting months to compare")
+    months = [accounting_month(raw, service.period) for raw in query.periods]
+    summaries = service.month_summaries(months)
     output = []
-    for raw in query.periods:
-        month = accounting_month(raw, service.period)
-        report = service.report(month)
+    for month in months:
+        report = summaries[month]
         amount = report["total"]
         if query.category:
             matching = [
                 x
-                for x in service.expenses(month)
+                for x in report["expenses"]
                 if x["subcategory"].casefold() == query.category.casefold()
             ]
             amount = next(
