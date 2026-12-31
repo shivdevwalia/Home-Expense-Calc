@@ -64,14 +64,22 @@ export type Advance = {
   date: string;
   version: number;
 };
+// Building an Intl formatter is slow, so each one is built once and reused.
+const rupeeFormat = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  maximumFractionDigits: 0,
+});
+// Parsed and formatted in UTC so a device changing timezone can't shift the month.
+const monthFormat = new Intl.DateTimeFormat("en-IN", {
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
 export const rupees = (value: string | number) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(Number(value));
-export const monthLabel = (period: string) =>
-  new Date(period.slice(0, 7) + "-01T12:00:00").toLocaleDateString("en-IN", {
-    month: "short",
-    year: "numeric",
-  });
+  rupeeFormat.format(Number(value));
+export const monthLabel = (period: string) => {
+  const date = new Date(period.slice(0, 7) + "-01T12:00:00Z");
+  // format() throws on an invalid date.
+  return isNaN(date.getTime()) ? "Invalid Date" : monthFormat.format(date);
+};

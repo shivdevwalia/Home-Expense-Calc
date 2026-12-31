@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import {
@@ -136,6 +136,21 @@ export function StaffDetails({
   const years = [
     ...new Set(history.map((x) => Number(x.period.slice(0, 4)))),
   ].sort();
+  // Reusing the element keeps typing and calendar taps from redrawing the chart.
+  const salaryChart = useMemo(
+    () => (
+      <SpendingChart
+        points={Array.from({ length: 12 }, (_, i) => {
+          const period = year + "-" + String(i + 1).padStart(2, "0") + "-01";
+          return {
+            period,
+            amount: history.find((x) => x.period === period)?.salary || "0",
+          };
+        })}
+      />
+    ),
+    [year, history],
+  );
   return (
     <>
       <button className="muted mb-6 underline" onClick={onBack}>
@@ -390,16 +405,7 @@ export function StaffDetails({
           )}
         </div>
         {year ? (
-          <SpendingChart
-            points={Array.from({ length: 12 }, (_, i) => {
-              const period =
-                year + "-" + String(i + 1).padStart(2, "0") + "-01";
-              return {
-                period,
-                amount: history.find((x) => x.period === period)?.salary || "0",
-              };
-            })}
-          />
+          salaryChart
         ) : (
           <p className="muted">No salary history recorded.</p>
         )}
