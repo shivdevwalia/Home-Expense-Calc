@@ -34,13 +34,18 @@ class SalaryResult:
 def calculate_salary(
     base: Decimal, period: date, absence_flags: list[bool], all_time_advances: list[Decimal]
 ) -> SalaryResult:
+    advances = sum((money(x) for x in all_time_advances), ZERO)
+    return salary_result(base, period, len(absence_flags), sum(absence_flags), advances)
+
+
+def salary_result(
+    base: Decimal, period: date, absences: int, deductible: int, advances: Decimal
+) -> SalaryResult:
     base = money(base)
     days = monthrange(period.year, period.month)[1]
-    count = sum(absence_flags)
-    advances = sum((money(x) for x in all_time_advances), ZERO)
-    deduction = base * count / days
+    deduction = base * deductible / days
     net = max(ZERO, (base - deduction - advances).quantize(Decimal("1"), ROUND_HALF_UP))
-    return SalaryResult(base, days, len(absence_flags), count, advances, deduction, net)
+    return SalaryResult(base, days, absences, deductible, advances, deduction, net)
 
 
 def monthly_average(months: list[tuple[Decimal, bool]]) -> Decimal:

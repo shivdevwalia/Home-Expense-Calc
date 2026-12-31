@@ -3,11 +3,11 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import Date, DateTime, cast, func, select
 
 from app.api.dependencies import service
 from app.api.idempotency import WriteContext, write_context
-from app.models.tables import Advance, Staff, StaffMonth
+from app.models.tables import Advance, Staff, StaffMonth, Subcategory
 from app.schemas.household import (
     AdvanceInput,
     AttendanceInput,
@@ -52,9 +52,10 @@ def report(period: str | None = None, s: HouseholdService = Depends(service, sco
 def years(s: HouseholdService = Depends(service, scope="function")):
     from app.models.tables import Expense
 
-    periods = list(s.db.scalars(select(Expense.period).where(Expense.household_id == s.scope)))
-    periods += list(
-        s.db.scalars(select(StaffMonth.period).where(StaffMonth.household_id == s.scope))
+    periods = s.db.scalars(
+        select(Expense.period)
+        .where(Expense.household_id == s.scope)
+        .union(select(StaffMonth.period).where(StaffMonth.household_id == s.scope))
     )
     return sorted({p.year for p in periods})
 
@@ -263,12 +264,22 @@ def annual(
     year: Annotated[int, Query(ge=1900, le=2200)],
     s: HouseholdService = Depends(service, scope="function"),
 ):
-    return serial(
-        [
-            {"period": date(year, month, 1), "amount": s.period_total(date(year, month, 1))[0]}
-            for month in range(1, 13)
-        ]
-    )
+    totals = s.period_totals([date(year, month, 1) for month in range(1, 13)])
+    return serial([{"period": p, "amount": total} for p, (total, _) in totals.items()])
+
+
+def active_staff(s, period):
+    return s.db.execute(
+        select(StaffMonth, Staff, Subcategory.name)
+        .join(Staff, StaffMonth.staff_id == Staff.id)
+        .join(Subcategory, Staff.role_id == Subcategory.id)
+        .where(
+            StaffMonth.household_id == s.scope,
+            StaffMonth.period == period,
+            StaffMonth.active.is_(True),
+        )
+        .order_by(Staff.name)
+    ).all()
 
 
 @router.get("/attendance/trend")
@@ -277,24 +288,28 @@ def attendance_trend(role: str, s: HouseholdService = Depends(service, scope="fu
     from app.services.household import shift_month
 
     periods = [shift_month(s.period, offset) for offset in range(-5, 1)]
-    staff = [p for p in s.staff(s.period) if p["role"] == role]
-    output = []
-    for period in periods:
-        counts = {"period": period.isoformat()}
-        for person in staff:
-            days = list(
-                s.db.scalars(
-                    select(Absence.day).where(
-                        Absence.household_id == s.scope,
-                        Absence.staff_id == UUID(person["identity"]),
-                        Absence.day >= period,
-                        Absence.day < shift_month(period, 1),
-                    )
-                )
+    staff = [person for _, person, name in active_staff(s, s.period) if name == role]
+    month = cast(func.date_trunc("month", cast(Absence.day, DateTime)), Date)
+    counts = {
+        (identity, period): total
+        for identity, period, total in s.db.execute(
+            select(Absence.staff_id, month, func.count())
+            .where(
+                Absence.household_id == s.scope,
+                Absence.staff_id.in_([p.id for p in staff]),
+                Absence.day >= periods[0],
+                Absence.day < shift_month(periods[-1], 1),
             )
-            counts[person["name"]] = len(days)
-        output.append(counts)
-    return {"people": [p["name"] for p in staff], "months": output}
+            .group_by(Absence.staff_id, month)
+        )
+    }
+    return {
+        "people": [p.name for p in staff],
+        "months": [
+            {"period": period.isoformat()} | {p.name: counts.get((p.id, period), 0) for p in staff}
+            for period in periods
+        ],
+    }
 
 
 @router.post("/alerts/{identifier}/dismiss")
@@ -326,19 +341,15 @@ def category_details(
     from app.services.household import chart_slices
 
     selected = period_value(period, s.period)
-    report = s.report(selected)
     grouped = {}
     if category == "Household Help":
         end = selected.replace(day=monthrange(selected.year, selected.month)[1])
-        for person in report["staff"]:
-            month = s.get(StaffMonth, UUID(person["id"]))
+        for month, _, role in active_staff(s, selected):
             if month.ended_on and month.ended_on < end:
                 continue
-            grouped[person["role"]] = grouped.get(person["role"], Decimal("0")) + Decimal(
-                person["salary"]
-            )
+            grouped[role] = grouped.get(role, Decimal("0")) + month.salary
     else:
-        for item in report["expenses"]:
+        for item in s.expenses(selected):
             if item["category"] == category and Decimal(item["amount"]) > 0:
                 grouped[item["subcategory"]] = Decimal(item["amount"])
     return serial(
