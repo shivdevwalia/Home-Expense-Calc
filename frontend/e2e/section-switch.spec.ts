@@ -197,6 +197,8 @@ test("another account never sees the previous one, and an ended session signs ou
   await expect(page).toHaveURL(/\/$/);
   const firstSeen = await watchFor(page, first);
   await page.getByRole("link", { name: "Create an account" }).click();
+  // The sign-in page has the same fields, so wait for the new page before typing.
+  await expect(page).toHaveURL(/\/signup$/);
   const second = `second-${Date.now()}@example.com`;
   await page.getByLabel("Email address").fill(second);
   await page.getByLabel("Password", { exact: true }).fill(password);
