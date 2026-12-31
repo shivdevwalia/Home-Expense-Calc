@@ -1,7 +1,7 @@
 import logging
 import uuid
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -13,7 +13,7 @@ from app.api.household import router as household_router
 from app.api.profile import router as profile_router
 from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import settings
-from app.core.db import session_factory
+from app.core.db import db_slot, session_factory
 
 app = FastAPI(title="Home Expense Calculator V3", version="3.0.0")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings().allowed_hosts)
@@ -64,7 +64,7 @@ def health():
     return {"status": "ok", "version": "3.0.0"}
 
 
-@app.get("/api/ready")
+@app.get("/api/ready", dependencies=[Depends(db_slot, scope="function")])
 def ready():
     try:
         with session_factory()() as db:
