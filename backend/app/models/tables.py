@@ -49,7 +49,7 @@ class User(Row, Base):
     email: Mapped[str] = mapped_column(String(254), unique=True)
     password_hash: Mapped[str] = mapped_column(Text)
     legacy_password: Mapped[bool] = mapped_column(Boolean, default=False)
-    avatar: Mapped[bytes | None] = mapped_column(LargeBinary)
+    avatar: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     avatar_mime: Mapped[str | None] = mapped_column(String(30))
 
 

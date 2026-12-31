@@ -184,15 +184,16 @@ def run_read(service: HouseholdService, query: ReadQuery):
         }
     if not query.periods:
         raise HTTPException(422, "Supply the accounting months to compare")
+    months = [accounting_month(raw, service.period) for raw in query.periods]
+    summaries = service.month_summaries(months)
     output = []
-    for raw in query.periods:
-        month = accounting_month(raw, service.period)
-        report = service.report(month)
+    for month in months:
+        report = summaries[month]
         amount = report["total"]
         if query.category:
             matching = [
                 x
-                for x in service.expenses(month)
+                for x in report["expenses"]
                 if x["subcategory"].casefold() == query.category.casefold()
             ]
             amount = next(
@@ -392,6 +393,9 @@ def build_graph(service: HouseholdService, conversation_id: UUID, checkpointer, 
                 if require_fresh_read
                 else bound_model
             )
+            # A model call can take seconds: never hold a pooled connection or row lock across it.
+            # Nothing between here and the call may touch the database, or a transaction reopens.
+            service.db.commit()
             answer = invocation.invoke([SystemMessage(content=prompt), *messages])
         except (AuthenticationError, ModelAuthenticationError):
             raise HTTPException(
@@ -452,7 +456,10 @@ def build_graph(service: HouseholdService, conversation_id: UUID, checkpointer, 
                         evidence.append(
                             {"tool": "read_household", "query": call["args"], "result": result}
                         )
+                # A failed tool leaves nothing behind: rolling back discards partial writes, clears
+                # a broken transaction and releases the household lock before the next step.
                 except ValidationError as error:
+                    service.db.rollback()
                     result = {
                         "error": "Tool argument validation failed. Correct fields using exact "
                         "references from the latest read; no financial changes were made.",
@@ -462,8 +469,10 @@ def build_graph(service: HouseholdService, conversation_id: UUID, checkpointer, 
                         ],
                     }
                 except HTTPException as error:
+                    service.db.rollback()
                     result = {"error": error.detail}
                 except Exception:
+                    service.db.rollback()
                     result = {"error": "Tool arguments or operation failed. Clarify the request."}
             encoded = json.dumps(serial(result), ensure_ascii=False)
             if len(encoded) > 12000:

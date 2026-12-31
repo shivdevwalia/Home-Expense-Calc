@@ -69,15 +69,24 @@ def authenticated(
     request: Request, db: DbSession = Depends(get_db, scope="function")
 ) -> tuple[User, Household]:
     token = request.cookies.get("hx_session", "")
-    session = db.get(Session, digest(token)) if token else None
+    # Outer joins: a live session missing its user or household still gets the CSRF check first.
+    row = (
+        db.execute(
+            select(Session, User, Household)
+            .outerjoin(User, User.id == Session.user_id)
+            .outerjoin(Household, Household.owner_id == Session.user_id)
+            .where(Session.token_hash == digest(token))
+        ).first()
+        if token
+        else None
+    )
+    session, user, household = row or (None, None, None)
     if not session or session.expires_at <= datetime.now(UTC):
         raise HTTPException(401, "Sign in to continue")
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         csrf = request.headers.get("x-csrf-token", "")
         if not csrf or not secrets.compare_digest(digest(csrf), session.csrf_hash):
             raise HTTPException(403, "Invalid CSRF token")
-    user = db.get(User, session.user_id)
-    household = db.scalar(select(Household).where(Household.owner_id == session.user_id))
     if not user or not household:
         raise HTTPException(401, "Sign in to continue")
     return user, household

@@ -11,12 +11,14 @@ from app.agents.actions import ApprovalDecision
 from app.agents.approvals import ApprovalService
 from app.api.dependencies import service
 from app.core.config import settings
+from app.core.db import ai_slot
 from app.models.tables import Approval, Conversation, Message
 from app.schemas.household import Input
 from app.services.household import HouseholdService
 from app.services.rate_limit import limit
 
 router = APIRouter(prefix="/ai", tags=["assistant"])
+CALLS_MODEL = [Depends(ai_slot, scope="function")]  # Put this on every route that can.
 _assistant_lock = Lock()
 _assistant = "loading"
 
@@ -182,7 +184,7 @@ def history(
     }
 
 
-@router.post("/conversations/{identifier}/messages")
+@router.post("/conversations/{identifier}/messages", dependencies=CALLS_MODEL)
 def chat(
     identifier: UUID, body: ChatInput, s: HouseholdService = Depends(service, scope="function")
 ):
@@ -299,7 +301,7 @@ def decide(
         return result
 
 
-@router.post("/conversations/{identifier}/resume")
+@router.post("/conversations/{identifier}/resume", dependencies=CALLS_MODEL)
 def resume(identifier: UUID, s: HouseholdService = Depends(service, scope="function")):
     limit(s.db, "ai-user:" + str(s.user.id), 20)
     s.get(Conversation, identifier)

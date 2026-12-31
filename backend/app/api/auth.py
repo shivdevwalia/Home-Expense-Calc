@@ -1,5 +1,6 @@
 import secrets
 import smtplib
+import threading
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 
@@ -17,6 +18,9 @@ from app.services.catalog import seed_catalog
 from app.services.rate_limit import limit
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
+# Recovery emails being sent. Each has its own daemon thread, so a mail server that hangs cannot
+# use up the thread pool that serves requests or delay process exit.
+deliveries = threading.BoundedSemaphore(20)
 
 
 def session_response(user, household, csrf):
@@ -91,29 +95,10 @@ def logout(
     return {"ok": True}
 
 
-@router.post("/forgot-password", status_code=202)
-def forgot(
-    body: RecoveryRequest, request: Request, db: DbSession = Depends(get_db, scope="function")
-):
-    limit(db, "recovery-ip:" + (request.client.host if request.client else "unknown"), 10)
-    user = db.scalar(select(User).where(User.email == str(body.email).strip().lower()))
-    if user:
-        raw = secrets.token_urlsafe(32)
-        db.execute(delete(PasswordReset).where(PasswordReset.user_id == user.id))
-        db.add(
-            PasswordReset(
-                token_hash=digest(raw),
-                user_id=user.id,
-                expires_at=datetime.now(UTC) + timedelta(hours=1),
-            )
-        )
-        message = EmailMessage()
-        message["From"], message["To"], message["Subject"] = (
-            settings().mail_from,
-            user.email,
-            "Reset your password",
-        )
-        message.set_content(settings().public_origin + "/reset-password?token=" + raw)
+def deliver(engine, message, user_id, token_hash, expires_at):
+    """Send one recovery email after its request was answered, then retire the links it settles."""
+    try:
+        sent = False
         try:
             with smtplib.SMTP(settings().smtp_host, settings().smtp_port, timeout=10) as smtp:
                 if settings().environment != "development":
@@ -123,9 +108,57 @@ def forgot(
                         settings().smtp_username, settings().smtp_password.get_secret_value()
                     )
                 smtp.send_message(message)
-        except (OSError, smtplib.SMTPException):
-            db.rollback()
-            # Uniform response; never return delivery internals or a live recovery link.
+                sent = True
+        except Exception:
+            pass  # Never log delivery internals: they can contain the live recovery link.
+        if sent:
+            # Only older links: a newer one may already be in the inbox. A locked row is being used
+            # or removed by someone else, and waiting for it could deadlock with a password reset.
+            retired = (
+                select(PasswordReset.token_hash)
+                .where(PasswordReset.user_id == user_id, PasswordReset.expires_at < expires_at)
+                .with_for_update(skip_locked=True)
+            )
+        else:
+            retired = [token_hash]
+        with DbSession(engine) as db:
+            db.execute(delete(PasswordReset).where(PasswordReset.token_hash.in_(retired)))
+            db.commit()
+    except Exception:
+        pass  # Links that could not be retired still expire within the hour.
+    finally:
+        deliveries.release()
+
+
+@router.post("/forgot-password", status_code=202)
+def forgot(
+    body: RecoveryRequest, request: Request, db: DbSession = Depends(get_db, scope="function")
+):
+    limit(db, "recovery-ip:" + (request.client.host if request.client else "unknown"), 10)
+    user = db.scalar(select(User).where(User.email == str(body.email).strip().lower()))
+    # With every slot busy, answer as usual but create no link: earlier ones keep working.
+    if user and deliveries.acquire(blocking=False):
+        try:
+            raw = secrets.token_urlsafe(32)
+            token_hash, expires_at = digest(raw), datetime.now(UTC) + timedelta(hours=1)
+            db.add(PasswordReset(token_hash=token_hash, user_id=user.id, expires_at=expires_at))
+            message = EmailMessage()
+            message["From"], message["To"], message["Subject"] = (
+                settings().mail_from,
+                user.email,
+                "Reset your password",
+            )
+            message.set_content(settings().public_origin + "/reset-password?token=" + raw)
+            # The link must work before it is sent; this also returns the DB connection.
+            db.commit()
+            threading.Thread(
+                target=deliver,
+                args=(db.get_bind(), message, user.id, token_hash, expires_at),
+                daemon=True,
+            ).start()
+        except Exception:
+            deliveries.release()
+            raise
     return {"message": "If that account exists, a recovery email will arrive shortly."}
 
 

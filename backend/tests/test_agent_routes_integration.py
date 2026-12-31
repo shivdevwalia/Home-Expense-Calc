@@ -11,7 +11,7 @@ from sqlalchemy import func, select, text
 
 from app.core.config import settings
 from app.main import app
-from app.models.tables import Expense, Message
+from app.models.tables import Approval, Conversation, Expense, Message
 
 pytestmark = pytest.mark.integration
 ORIGIN = {"origin": "http://localhost:3000"}
@@ -276,3 +276,101 @@ def test_provider_auth_failure_is_actionable_redacted_and_resumable(postgres, mo
         resumed = client.post(f"/api/ai/conversations/{conversation}/resume", headers=headers)
         assert resumed.status_code == 200
         assert resumed.json()["answer"] == "Your recorded spending is zero."
+
+
+def tool_call(name, **args):
+    return {"id": str(uuid4()), "name": name, "args": args}
+
+
+def expense_change(subcategory, amount="5"):
+    action = {"kind": "set_expense", "subcategory_id": str(subcategory), "amount": amount}
+    return tool_call("prepare_changes", actions=[action])
+
+
+def test_no_transaction_is_open_during_any_model_call(postgres, monkeypatch):
+    pool, checked_out = postgres.kw["bind"].pool, []
+
+    class WatchingModel(Model):
+        def invoke(self, messages):
+            checked_out.append(pool.checkedout())
+            return super().invoke(messages)
+
+    with TestClient(app) as client:
+        headers, conversation, sub = initialize(postgres, monkeypatch, client)
+        request = {"request_id": str(uuid4()), "content": "Set groceries to 5"}
+        with postgres() as db:
+            # A retry whose message was saved but never reached the graph skips the route's commit.
+            household = db.scalar(select(Conversation.household_id))
+            db.add(
+                Message(
+                    id=request["request_id"],
+                    household_id=household,
+                    conversation_id=conversation,
+                    role="user",
+                    content=request["content"],
+                )
+            )
+            db.commit()
+        read = tool_call("read_household", operation="expenses")
+        model = WatchingModel(
+            [
+                AIMessage(content="", tool_calls=[read]),
+                AIMessage(content="", tool_calls=[expense_change(uuid4())]),  # HTTPException
+                AIMessage(content="", tool_calls=[expense_change("staff_x")]),  # ValidationError
+                TimeoutError("synthetic timeout"),
+                AIMessage(content="", tool_calls=[expense_change(sub)]),
+            ]
+        )
+        monkeypatch.setattr("app.agents.graph.ChatOpenAI", lambda **kwargs: model)
+        url = f"/api/ai/conversations/{conversation}"
+        assert client.post(f"{url}/messages", headers=headers, json=request).status_code == 500
+        # First call, after a read, after each kind of failed prepare.
+        assert checked_out == [0, 0, 0, 0]
+        resumed = client.post(f"{url}/resume", headers=headers)
+        assert resumed.status_code == 200, resumed.text
+        assert checked_out == [0] * 5
+        proposal = resumed.json()["approval"]
+        with postgres() as db:
+            assert str(db.scalar(select(Approval.id))) == proposal["approval"]
+        decided = client.post(
+            f"/api/ai/approvals/{proposal['approval']}",
+            headers=headers,
+            json={"digest": proposal["digest"], "approved": True},
+        )
+        assert decided.json()["outcome"]["status"] == "executed"
+        assert pool.checkedout() == 0
+
+
+@pytest.mark.parametrize("database_error", [False, True])
+def test_failed_prepare_leaves_nothing_behind(postgres, monkeypatch, database_error):
+    from app.agents.approvals import ApprovalService
+
+    present, failures = ApprovalService.present, [True]
+
+    def fail_once_after_flush(self, record):
+        if failures:
+            failures.pop()
+            if database_error:
+                self.db.execute(text("SELECT 1 / 0"))
+            raise RuntimeError("synthetic failure after the proposal was flushed")
+        return present(self, record)
+
+    monkeypatch.setattr(ApprovalService, "present", fail_once_after_flush)
+    with TestClient(app) as client:
+        headers, conversation, sub = initialize(postgres, monkeypatch, client)
+        # The second call commits, so it must not carry the first call's rows with it.
+        model = Model(
+            [AIMessage(content="", tool_calls=[expense_change(sub, "5"), expense_change(sub, "7")])]
+        )
+        monkeypatch.setattr("app.agents.graph.ChatOpenAI", lambda **kwargs: model)
+        result = client.post(
+            f"/api/ai/conversations/{conversation}/messages",
+            headers=headers,
+            json={"request_id": str(uuid4()), "content": "Set groceries"},
+        )
+        assert result.status_code == 200, result.text
+        proposal = result.json()["approval"]
+        assert proposal["changes"][0]["action"]["amount"] == "7"
+        with postgres() as db:
+            assert [str(x) for x in db.scalars(select(Approval.id))] == [proposal["approval"]]
+            assert db.scalar(select(Expense)) is None
