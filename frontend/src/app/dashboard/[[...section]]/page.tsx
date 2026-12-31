@@ -1,18 +1,13 @@
 import { Workspace } from "@/components/workspace";
-import { notFound } from "next/navigation";
 
-export default async function Page({
-  params,
-}: {
-  params: Promise<{ section?: string[] }>;
-}) {
-  const { section = [] } = await params;
-  if (
-    section.length > 1 ||
-    (section.length === 1 &&
-      !["overview", "expenses", "reports", "chat"].includes(section[0]))
-  ) {
-    notFound();
-  }
+// Known sections are prerendered so links can prefetch them; anything else is a 404.
+export const dynamicParams = false;
+export function generateStaticParams() {
+  return [[], ["overview"], ["expenses"], ["reports"], ["chat"]].map(
+    (section) => ({ section }),
+  );
+}
+
+export default function Page() {
   return <Workspace />;
 }
