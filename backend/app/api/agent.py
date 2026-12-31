@@ -1,25 +1,82 @@
+import logging
 import secrets
+from threading import Lock
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from langchain_core.messages import AIMessage, HumanMessage
-from langgraph.types import Command
-from langsmith import tracing_context
 from pydantic import Field
 from sqlalchemy import and_, or_, select
 
 from app.agents.actions import ApprovalDecision
 from app.agents.approvals import ApprovalService
-from app.agents.checkpoints import saver, workflow_lock
-from app.agents.graph import build_graph
 from app.api.dependencies import service
 from app.core.config import settings
+from app.core.db import ai_slot
 from app.models.tables import Approval, Conversation, Message
 from app.schemas.household import Input
 from app.services.household import HouseholdService
 from app.services.rate_limit import limit
 
 router = APIRouter(prefix="/ai", tags=["assistant"])
+CALLS_MODEL = [Depends(ai_slot, scope="function")]  # Put this on every route that can.
+_assistant_lock = Lock()
+_assistant = "loading"
+
+
+def assistant_failed():
+    return _assistant == "failed"
+
+
+def load_assistant():
+    """Import the model and graph libraries, which take longer than the rest of the API together.
+
+    Call it before taking any database lock. A failed import raises and is retried next time.
+    """
+    global _assistant, AIMessage, HumanMessage, Command, tracing_context
+    global saver, workflow_lock, build_graph
+    with _assistant_lock:
+        if _assistant == "loaded":
+            return
+        try:
+            from langchain_core.messages import AIMessage, HumanMessage
+            from langgraph.types import Command
+            from langsmith import tracing_context
+
+            from app.agents.checkpoints import saver, workflow_lock
+            from app.agents.graph import build_graph
+
+            _assistant = "loaded"
+        except Exception:
+            _assistant = "failed"
+            raise
+
+
+def warm_assistant():
+    try:
+        load_assistant()
+    except Exception as error:
+        logging.getLogger("home_expense").critical(
+            "assistant_unavailable category=%s module=%s",
+            type(error).__name__,
+            getattr(error, "name", None),
+        )
+
+
+def __getattr__(name):
+    # The names above stay importable and patchable before the first assistant request.
+    if name in {
+        "AIMessage",
+        "HumanMessage",
+        "Command",
+        "tracing_context",
+        "saver",
+        "workflow_lock",
+        "build_graph",
+    }:
+        load_assistant()
+        if name in globals():  # unittest.mock deletes a patched name, then looks it up again.
+            return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class ChatInput(Input):
@@ -127,12 +184,13 @@ def history(
     }
 
 
-@router.post("/conversations/{identifier}/messages")
+@router.post("/conversations/{identifier}/messages", dependencies=CALLS_MODEL)
 def chat(
     identifier: UUID, body: ChatInput, s: HouseholdService = Depends(service, scope="function")
 ):
     if not settings().openai_api_key.get_secret_value() or not settings().openai_model:
         raise HTTPException(503, "Configure the backend OpenAI key and OPENAI_MODEL first")
+    load_assistant()
     limit(s.db, "ai-user:" + str(s.user.id), 20)
     s.get(Conversation, identifier, lock=True)
     config = graph_config(s, identifier)
@@ -206,6 +264,7 @@ def decide(
         raise HTTPException(404, "Record not found")
     if not secrets.compare_digest(approval.digest, body.digest):
         raise HTTPException(403, "Approval does not match the exact reviewed changes")
+    load_assistant()
     config = graph_config(s, approval.conversation_id)
     with (
         workflow_lock(s.scope, approval.conversation_id),
@@ -242,10 +301,11 @@ def decide(
         return result
 
 
-@router.post("/conversations/{identifier}/resume")
+@router.post("/conversations/{identifier}/resume", dependencies=CALLS_MODEL)
 def resume(identifier: UUID, s: HouseholdService = Depends(service, scope="function")):
     limit(s.db, "ai-user:" + str(s.user.id), 20)
     s.get(Conversation, identifier)
+    load_assistant()
     config = graph_config(s, identifier)
     with (
         workflow_lock(s.scope, identifier),

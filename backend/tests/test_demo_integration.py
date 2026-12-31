@@ -1,4 +1,5 @@
 from datetime import date
+from queue import Queue
 
 import pytest
 from sqlalchemy import func, select
@@ -37,7 +38,7 @@ def test_seeded_local_account_can_sign_in_and_request_recovery(postgres, monkeyp
 
     with postgres() as db, db.begin():
         seed(db, date(2026, 11, 8))
-    sent = []
+    sent = Queue()
 
     class Mail:
         def __init__(self, *args, **kwargs):
@@ -50,7 +51,7 @@ def test_seeded_local_account_can_sign_in_and_request_recovery(postgres, monkeyp
             pass
 
         def send_message(self, message):
-            sent.append(message)
+            sent.put(message)
 
     monkeypatch.setattr("app.api.auth.smtplib.SMTP", Mail)
     with TestClient(app) as client:
@@ -67,4 +68,4 @@ def test_seeded_local_account_can_sign_in_and_request_recovery(postgres, monkeyp
             json={"email": EMAIL},
         )
         assert recovery.status_code == 202, recovery.text
-        assert len(sent) == 1
+        assert sent.get(timeout=5)["To"] == EMAIL

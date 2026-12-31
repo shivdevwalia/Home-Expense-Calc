@@ -1,33 +1,15 @@
 "use client";
 import { ChatWorkspace } from "@/components/chat-workspace";
-import { ProfileControl } from "@/components/profile-control";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import {
-  House,
-  LayoutDashboard,
-  Users,
-  Wallet,
-  ChartNoAxesCombined,
-  LogOut,
-  Menu,
-  Plus,
-  MessageCircle,
-  X,
-  Leaf,
-} from "lucide-react";
+import { Menu, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { api, type AuthSession } from "@/lib/api";
+import { api } from "@/lib/api";
 import {
-  type Category,
-  type Expense,
   type Person,
-  type Obligation,
-  type Dashboard,
   type Report,
   type Slice,
-  type ChartPoint,
   rupees,
   monthLabel,
 } from "@/lib/types";
@@ -37,32 +19,40 @@ import {
   AbsenceChart,
 } from "@/components/charts";
 import { StaffDetails } from "@/components/staff-details";
+import { navigation, useWorkspace } from "@/components/workspace-shell";
 
 export function Workspace() {
   const router = useRouter(),
     path = usePathname(),
     section = path.split("/")[2] || "dashboard";
-  const [session, setSession] = useState<AuthSession | null>(null),
-    [dashboard, setDashboard] = useState<Dashboard | null>(null),
-    [catalog, setCatalog] = useState<Category[]>([]),
-    [expenses, setExpenses] = useState<Expense[]>([]),
-    [people, setPeople] = useState<Person[]>([]),
-    [payments, setPayments] = useState<Obligation[]>([]),
-    [years, setYears] = useState<number[]>([]);
+  const {
+    session,
+    dashboard,
+    catalog,
+    expenses,
+    people,
+    payments,
+    years,
+    load,
+    shellError,
+    toggleMenu,
+    person,
+    setPerson,
+    year,
+    setYear,
+    annual,
+  } = useWorkspace();
   const [error, setError] = useState(""),
     [feedback, setFeedback] = useState(""),
     [busy, setBusy] = useState(false),
-    [menu, setMenu] = useState(false),
-    [person, setPerson] = useState<Person | null>(null),
     [cat, setCat] = useState(""),
     [sub, setSub] = useState(""),
     [staffId, setStaffId] = useState(""),
     [name, setName] = useState(""),
     [amount, setAmount] = useState(""),
+    [version, setVersion] = useState<number>(),
     [expanded, setExpanded] = useState("");
-  const [year, setYear] = useState<number>(0),
-    [annual, setAnnual] = useState<ChartPoint[]>([]),
-    [report, setReport] = useState<Report | null>(null),
+  const [report, setReport] = useState<Report | null>(null),
     [detail, setDetail] = useState<{
       name: string;
       period: string;
@@ -73,51 +63,7 @@ export function Workspace() {
       people: string[];
       months: Record<string, string | number>[];
     } | null>(null);
-  const load = useCallback(async () => {
-    const [d, c, e, s, p, y] = await Promise.all([
-      api<Dashboard>("/dashboard"),
-      api<Category[]>("/catalog"),
-      api<Expense[]>("/expenses"),
-      api<Person[]>("/staff"),
-      api<Obligation[]>("/obligations"),
-      api<number[]>("/reports/years"),
-    ]);
-    setDashboard(d);
-    setCatalog(c);
-    setExpenses(e);
-    setPeople(s);
-    setPayments(p);
-    setYears(y);
-    setYear((v) => v || y.at(-1) || Number(d.period.slice(0, 4)));
-    setPerson((old) =>
-      old ? s.find((x) => x.identity === old.identity) || null : null,
-    );
-  }, []);
-  useEffect(() => {
-    api<AuthSession>("/auth/session")
-      .then((s) => {
-        setSession(s);
-        return load();
-      })
-      .catch((err) => {
-        if (err.message.includes("Sign in")) router.replace("/");
-        else setError(err.message);
-      });
-  }, [load, router]);
-  useEffect(() => {
-    setMenu(false);
-    if (section !== "overview") setPerson(null);
-    setDetail(null);
-    setAbsence(null);
-  }, [path, section]);
-  useEffect(() => {
-    if (year)
-      api<ChartPoint[]>(`/reports/annual?year=${year}`)
-        .then(setAnnual)
-        .catch((e) => setError(e.message));
-  }, [year, dashboard]);
   async function mutate(endpoint: string, method: string, body?: unknown) {
-    if (!session) return;
     setBusy(true);
     setError("");
     try {
@@ -142,10 +88,7 @@ export function Workspace() {
       setBusy(false);
     }
   }
-  async function selectCategory(
-    name: string,
-    period = dashboard?.period || "",
-  ) {
+  async function selectCategory(name: string, period = dashboard.period) {
     if (detail?.name === name && detail.period === period) {
       setDetail(null);
       setAbsence(null);
@@ -165,22 +108,30 @@ export function Workspace() {
     }
   }
   const category = catalog.find((c) => c.id === cat),
-    help = category?.name === "Household Help",
-    selectedStaff = people.find((p) => p.id === staffId);
+    help = category?.name === "Household Help";
+  // Send back the version the amount came from: records can refresh while the form is open.
+  function prefill(record?: {
+    amount?: string;
+    salary?: string;
+    version: number;
+  }) {
+    setAmount(record?.amount || record?.salary || "");
+    setVersion(record?.version);
+  }
   function changeSub(id: string) {
     setSub(id);
     setStaffId("");
     setName("");
-    setAmount(expenses.find((e) => e.subcategory_id === id)?.amount || "");
+    prefill(expenses.find((e) => e.subcategory_id === id));
   }
   async function saveExpense(e: FormEvent) {
     e.preventDefault();
     try {
       if (help) {
-        if (selectedStaff)
-          await mutate(`/staff-months/${selectedStaff.id}`, "PUT", {
+        if (staffId)
+          await mutate(`/staff-months/${staffId}`, "PUT", {
             salary: amount,
-            version: selectedStaff.version,
+            version,
           });
         else
           await mutate("/staff", "POST", {
@@ -189,11 +140,7 @@ export function Workspace() {
             salary: amount,
           });
       } else {
-        const existing = expenses.find((x) => x.subcategory_id === sub);
-        await mutate(`/expenses/${sub}`, "PUT", {
-          amount,
-          version: existing?.version,
-        });
+        await mutate(`/expenses/${sub}`, "PUT", { amount, version });
       }
       setCat("");
       setSub("");
@@ -202,53 +149,6 @@ export function Workspace() {
       setStaffId("");
     } catch {}
   }
-  useEffect(() => {
-    const close = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenu(false);
-    };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, []);
-  const navigation = [
-    {
-      key: "dashboard",
-      label: "Dashboard",
-      icon: LayoutDashboard,
-      href: "/dashboard",
-    },
-    {
-      key: "overview",
-      label: "Household Help",
-      icon: Users,
-      href: "/dashboard/overview",
-    },
-    {
-      key: "expenses",
-      label: "Manage Expenses",
-      icon: Wallet,
-      href: "/dashboard/expenses",
-    },
-    {
-      key: "reports",
-      label: "Reports",
-      icon: ChartNoAxesCombined,
-      href: "/dashboard/reports",
-    },
-    {
-      key: "chat",
-      label: "Household Assistant",
-      icon: MessageCircle,
-      href: "/dashboard/chat",
-    },
-  ];
-  if (!dashboard || !session)
-    return (
-      <main className="grid min-h-screen place-items-center">
-        <p role="status" className="muted">
-          {error || "Getting your home in order…"}
-        </p>
-      </main>
-    );
   const title =
     section === "expenses"
       ? "Keep your month in order."
@@ -305,76 +205,12 @@ export function Workspace() {
   );
   return (
     <div className="min-h-screen">
-      <aside
-        className={`${menu ? "translate-x-0" : "-translate-x-full"} fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-[#e3e7dc] bg-white p-6 transition-transform lg:translate-x-0`}
-      >
-        <button
-          className="absolute right-3 top-3 lg:hidden"
-          aria-label="Close navigation"
-          onClick={() => setMenu(false)}
-        >
-          <X size={16} />
-        </button>
-        <Link href="/dashboard" className="mb-12 flex items-center gap-3">
-          <span className="rounded-xl bg-[#294335] p-2.5 text-white">
-            <House size={22} />
-          </span>
-          <strong className="text-sm">
-            Home Expense
-            <br />
-            <span className="eyebrow">Calculator</span>
-          </strong>
-        </Link>
-        <p className="eyebrow mb-5 px-3">Your workspace</p>
-        <nav className="grid gap-2">
-          {navigation.map((n) => (
-            <Link
-              key={n.key}
-              href={n.href}
-              className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm ${section === n.key ? "bg-[#e9f0dc] font-semibold" : "text-[#7d8977] hover:bg-[#f4f6ef]"}`}
-            >
-              <n.icon size={18} />
-              {n.label}
-            </Link>
-          ))}
-        </nav>
-        <div className="mt-auto">
-          <div className="mb-5 rounded-xl bg-[#f4f6ed] p-5">
-            <Leaf size={23} />
-            <h2 className="mt-3 text-sm">A little more peace of mind.</h2>
-            <p className="muted mt-2 text-xs">
-              A clear picture of your home, one month at a time.
-            </p>
-          </div>
-          <button
-            className="muted flex items-center gap-3 p-3"
-            onClick={() =>
-              api("/auth/logout", {
-                method: "POST",
-                headers: { "x-csrf-token": session.csrf },
-              })
-                .then(() => router.replace("/"))
-                .catch((e) => setError(e.message))
-            }
-          >
-            <LogOut size={17} />
-            Log out
-          </button>
-          <div className="mt-4 border-t border-[#e3e7dc] pt-5">
-            <ProfileControl csrf={session.csrf} />
-            <p className="truncate text-xs font-semibold">
-              {session.user.email}
-            </p>
-            <p className="muted text-xs">Your personal workspace</p>
-          </div>
-        </div>
-      </aside>
       <main className="px-5 pb-8 lg:ml-60 lg:px-10">
         <header className="flex h-20 items-center justify-between border-b border-[#e3e7dc]">
           <button
             className="lg:hidden"
             aria-label="Open navigation"
-            onClick={() => setMenu((v) => !v)}
+            onClick={toggleMenu}
           >
             <Menu />
           </button>
@@ -402,14 +238,15 @@ export function Workspace() {
             </Link>
           </Button>
         </div>
-        {error && (
+        {[shellError, error].filter(Boolean).map((message) => (
           <p
+            key={message}
             role="alert"
             className="mb-5 rounded-lg bg-red-50 p-4 text-sm text-red-800"
           >
-            {error}
+            {message}
           </p>
-        )}
+        ))}
         {feedback && (
           <p role="status" className="muted mb-4">
             {feedback}
@@ -539,9 +376,8 @@ export function Workspace() {
                           disabled={Boolean(name)}
                           onChange={(e) => {
                             setStaffId(e.target.value);
-                            setAmount(
-                              people.find((p) => p.id === e.target.value)
-                                ?.salary || "",
+                            prefill(
+                              people.find((p) => p.id === e.target.value),
                             );
                           }}
                         >

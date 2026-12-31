@@ -5,7 +5,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.tables import (
@@ -24,7 +24,15 @@ from app.models.tables import (
     User,
 )
 from app.schemas.household import AttendanceInput
-from app.services.finance import ZERO, aging, calculate_salary, money, monthly_average
+from app.services.finance import (
+    ZERO,
+    aging,
+    calculate_salary,
+    money,
+    monthly_average,
+    spending_increased,
+)
+from app.services.household_reads import carried_salaries, month_salaries, period_parts
 
 
 def serial(value):
@@ -76,21 +84,15 @@ class HouseholdService:
         categories = self.db.scalars(
             select(Category).where(Category.household_id == self.scope).order_by(Category.name)
         ).all()
+        children = {}
+        for x in self.db.scalars(
+            select(Subcategory)
+            .where(Subcategory.household_id == self.scope)
+            .order_by(Subcategory.name)
+        ):
+            children.setdefault(x.category_id, []).append({"id": str(x.id), "name": x.name})
         return [
-            {
-                "id": str(c.id),
-                "name": c.name,
-                "subcategories": [
-                    {"id": str(x.id), "name": x.name}
-                    for x in self.db.scalars(
-                        select(Subcategory)
-                        .where(
-                            Subcategory.household_id == self.scope, Subcategory.category_id == c.id
-                        )
-                        .order_by(Subcategory.name)
-                    )
-                ],
-            }
+            {"id": str(c.id), "name": c.name, "subcategories": children.get(c.id, [])}
             for c in categories
         ]
 
@@ -197,6 +199,8 @@ class HouseholdService:
             )
             .order_by(Staff.name)
         ).all()
+        months = [month for month, _, _ in records]
+        results = month_salaries(self.db, self.scope, months, period, shift_month(period, 1))
         return [
             serial(
                 {
@@ -207,7 +211,7 @@ class HouseholdService:
                     "salary": month.salary,
                     "period": month.period,
                     "version": month.version,
-                    "calculation": asdict(self.salary(staff.id, period)),
+                    "calculation": asdict(results[staff.id]),
                 }
             )
             for month, staff, role in records
@@ -473,87 +477,109 @@ class HouseholdService:
         return {"id": str(record.id), "already_paid": False}
 
     def period_total(self, period):
-        expenses = sum(
-            self.db.scalars(
-                select(Expense.amount).where(
-                    Expense.household_id == self.scope, Expense.period == period
-                )
-            ),
-            ZERO,
-        )
-        salaries = sum(
-            self.db.scalars(
-                select(StaffMonth.salary).where(
-                    StaffMonth.household_id == self.scope,
-                    StaffMonth.period == period,
-                    StaffMonth.active.is_(True),
-                )
-            ),
-            ZERO,
-        )
-        qualifies = (
-            self.db.scalar(
-                select(Expense.id)
-                .where(Expense.household_id == self.scope, Expense.period == period)
-                .limit(1)
-            )
-            is not None
-            or self.db.scalar(
-                select(StaffMonth.id)
-                .where(
-                    StaffMonth.household_id == self.scope,
-                    StaffMonth.period == period,
-                    StaffMonth.active.is_(True),
-                )
-                .limit(1)
-            )
-            is not None
-        )
-        return expenses + salaries, qualifies
+        return self.period_totals([period])[period]
 
-    def report(self, period):
+    def period_totals(self, periods):
+        parts = period_parts(self.db, self.scope, periods)
+        return {p: (e + h, seen) for p, (e, h, seen) in parts.items()}
+
+    @staticmethod
+    def categories(expenses, salary_total):
         categories = {}
-        for item in self.expenses(period):
+        for item in expenses:
             if Decimal(item["amount"]) > 0:
                 categories[item["category"]] = categories.get(item["category"], ZERO) + Decimal(
                     item["amount"]
                 )
-        staff = self.staff(period)
-        salary_total = sum((Decimal(x["salary"]) for x in staff), ZERO)
         if salary_total > 0:
             categories["Household Help"] = salary_total
+        return chart_slices(categories)
+
+    def report(self, period):
+        expenses = self.expenses(period)
+        staff = self.staff(period)
+        spent = sum((Decimal(x["amount"]) for x in expenses), ZERO)
+        salary_total = sum((Decimal(x["salary"]) for x in staff), ZERO)
         return serial(
             {
                 "period": period,
-                "total": self.period_total(period)[0],
-                "categories": chart_slices(categories),
-                "expenses": self.expenses(period),
+                "total": spent + salary_total,
+                "categories": self.categories(expenses, salary_total),
+                "expenses": expenses,
                 "staff": staff,
             }
         )
 
+    def month_summaries(self, periods):
+        """The total, categories and expense amounts of report() for many months in two queries."""
+        expenses, summaries = {}, {}
+        for period, category, subcategory, amount in self.db.execute(
+            select(Expense.period, Category.name, Subcategory.name, Expense.amount)
+            .join(Subcategory, Expense.subcategory_id == Subcategory.id)
+            .join(Category, Subcategory.category_id == Category.id)
+            .where(Expense.household_id == self.scope, Expense.period.in_(periods))
+            .order_by(Category.name, Subcategory.name)
+        ):
+            expenses.setdefault(period, []).append(
+                {"category": category, "subcategory": subcategory, "amount": amount}
+            )
+        salaries = {
+            period: amount
+            for period, amount in self.db.execute(
+                select(StaffMonth.period, func.sum(StaffMonth.salary))
+                .where(
+                    StaffMonth.household_id == self.scope,
+                    StaffMonth.period.in_(periods),
+                    StaffMonth.active.is_(True),
+                )
+                .group_by(StaffMonth.period)
+            )
+        }
+        for period in periods:
+            items, salary_total = expenses.get(period, []), salaries.get(period, ZERO)
+            categories = {}
+            for item in items:
+                if item["amount"] > 0:
+                    categories[item["category"]] = (
+                        categories.get(item["category"], ZERO) + item["amount"]
+                    )
+            if salary_total > 0:
+                categories["Household Help"] = salary_total
+            summaries[period] = serial(
+                {
+                    "total": sum((x["amount"] for x in items), ZERO) + salary_total,
+                    "categories": chart_slices(categories),
+                    "expenses": items,
+                }
+            )
+        return summaries
+
     def dashboard(self):
-        self.refresh_alerts()
         periods = [shift_month(self.period, offset) for offset in range(-5, 1)]
-        unpaid = self.db.scalars(
-            select(Obligation).where(
+        self.lock()  # Before the first read: writers wait, so the figures below agree.
+        parts = period_parts(self.db, self.scope, periods)
+        staff = self.staff(self.period)
+        self.update_alerts(parts, staff)
+        totals = {p: (e + h, seen) for p, (e, h, seen) in parts.items()}
+        unpaid = self.db.execute(
+            select(Obligation.period, func.sum(Obligation.amount))
+            .where(
                 Obligation.household_id == self.scope,
                 Obligation.paid_at.is_(None),
                 Obligation.removed_at.is_(None),
             )
+            .group_by(Obligation.period)
         ).all()
-        average = monthly_average(
-            [self.period_total(shift_month(self.period, offset)) for offset in range(-2, 1)]
-        )
+        salary_total = sum((Decimal(x["salary"]) for x in staff), ZERO)
         return serial(
             {
                 "period": self.period,
-                "total": self.period_total(self.period)[0],
-                "average": average,
-                "aging": aging([(x.period, x.amount) for x in unpaid], self.today),
-                "trend": [{"period": p, "amount": self.period_total(p)[0]} for p in periods],
-                "breakdown": self.report(self.period)["categories"],
-                "staff": self.staff(self.period),
+                "total": totals[self.period][0],
+                "average": monthly_average([totals[p] for p in periods[-3:]]),
+                "aging": aging([(p, amount) for p, amount in unpaid], self.today),
+                "trend": [{"period": p, "amount": totals[p][0]} for p in periods],
+                "breakdown": self.categories(self.expenses(self.period), salary_total),
+                "staff": staff,
                 "alerts": [
                     {"id": str(x.id), "text": x.text}
                     for x in self.db.scalars(
@@ -567,42 +593,21 @@ class HouseholdService:
 
     def refresh_alerts(self):
         self.lock()
-        from calendar import monthrange
+        months = [self.period, shift_month(self.period, -1)]
+        self.update_alerts(period_parts(self.db, self.scope, months), self.staff(self.period))
 
-        from app.services.finance import spending_increased
-
-        def eligible(period):
-            end = period.replace(day=monthrange(period.year, period.month)[1])
-            records = self.db.scalars(
-                select(StaffMonth)
-                .where(
-                    StaffMonth.household_id == self.scope,
-                    StaffMonth.period <= period,
-                    StaffMonth.employed_from <= end,
-                )
-                .order_by(StaffMonth.period.desc())
-            ).all()
-            people = {}
-            for record in records:
-                if record.staff_id not in people:
-                    people[record.staff_id] = record
-            salaries = sum(
-                (r.salary for r in people.values() if not r.ended_on or r.ended_on >= end), ZERO
+    def update_alerts(self, parts, active):
+        """The caller holds the household lock and read both arguments under it."""
+        months = [self.period, shift_month(self.period, -1)]
+        current, previous = (
+            parts[month][0] + salaries
+            for month, salaries in zip(
+                months, carried_salaries(self.db, self.scope, months), strict=True
             )
-            expenses = sum(
-                self.db.scalars(
-                    select(Expense.amount).where(
-                        Expense.household_id == self.scope, Expense.period == period
-                    )
-                ),
-                ZERO,
-            )
-            return expenses + salaries
-
+        )
         notices = []
-        if spending_increased(eligible(self.period), eligible(shift_month(self.period, -1))):
+        if spending_increased(current, previous):
             notices.append(("Your expenses this month are over 15% higher than last month.", None))
-        active = self.staff(self.period)
         names = {x["name"] for x in active}
         for person in active:
             if person["calculation"]["absences"] > 2:
