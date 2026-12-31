@@ -12,7 +12,7 @@ Production settings reject insecure cookies, non-HTTPS public origins, HTTP allo
 
 Frontend can build for Vercel or any normal Next.js host. Backend runs `uvicorn app.main:app --host 0.0.0.0 --port <provider-port> --no-access-log` behind TLS and trusted ingress. Use a standard PostgreSQL service with required schema/role permissions, backups and connection limits. Each backend process keeps up to 15 pooled connections open, and every running assistant message, resume or approval opens two more, so allow for 45 per process. Official LangGraph checkpoint setup and Alembic migrations are separate controlled release steps. Do not use unrestricted schema-creation privileges in the regular production request role after bootstrap.
 
-Mail recovery uses SMTP; development uses a local Mailpit sink, production uses configured SMTP with STARTTLS. The current synchronous mail delivery path is not an outbox/job system and should be load/reliability reviewed before public use. Remove any public access to Mailpit. No production deployment is authorized by these instructions.
+Mail recovery uses SMTP; development uses a local Mailpit sink, production uses configured SMTP with STARTTLS. Recovery mail is sent from a thread in the API process after the response, so it needs a host that keeps running between requests, and a restart loses mail not yet sent. This is not an outbox/job system and should be load/reliability reviewed before public use. Remove any public access to Mailpit. No production deployment is authorized by these instructions.
 
 ## Checks and backups
 
