@@ -1,0 +1,136 @@
+.ledger {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+
+.ledger button {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.ledger button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ledger :is(input:not([type="checkbox"]), select) {
+  border-color: #889e98;
+}
+
+.salary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  font-size: 14px;
+  color: #506561;
+}
+
+.salary div {
+  display: grid;
+  align-content: center;
+  padding: 16px;
+  border-left: 1px solid var(--border);
+}
+
+.salary div:first-child {
+  padding-left: 0;
+  border: none;
+}
+.salary strong {
+  color: var(--foreground);
+  font-size: clamp(20px, 2.3cqw, 30px);
+  letter-spacing: -0.035em;
+}
+.salary div:last-child {
+  color: white;
+  background: #104b42;
+  border: 0;
+  border-radius: 12px;
+}
+.salary div:last-child strong {
+  color: #ffda9e;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  border-top: 1px solid var(--border);
+  margin-top: 12px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.days button {
+  border-radius: 9px;
+  margin-block: 1px;
+}
+.days button:enabled:hover {
+  background: #e8f1ed;
+}
+.days button[aria-pressed="true"]:enabled {
+  background: #10594d;
+  color: white;
+}
+.days button:focus-visible {
+  outline: 2px solid #146451;
+  outline-offset: 0;
+}
+.deducted {
+  text-decoration: underline 2px #865617;
+  text-underline-offset: 4px;
+}
+.deducted[aria-pressed="true"] {
+  text-decoration-color: #ffca76;
+}
+
+@container (max-width: 790px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .salary {
+    grid-template-columns: 1fr;
+  }
+  .salary div,
+  .salary div:first-child {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 10px 0;
+    border: 0;
+  }
+  .salary strong {
+    font-size: 18px;
+    text-align: right;
+  }
+  .salary div:last-child {
+    padding: 12px;
+    margin-top: 6px;
+  }
+}
+@container (max-width: 346px) {
+  .calendar {
+    padding: 12px;
+    margin-inline: clamp(-12px, 50cqw - 157px, 0px);
+  }
+  .days {
+    margin-inline: -10px;
+  }
+  .days button {
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ledger button {
+    transition: none;
+  }
+}

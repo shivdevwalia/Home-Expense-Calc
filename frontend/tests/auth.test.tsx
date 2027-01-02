@@ -63,3 +63,18 @@ describe("authentication form", () => {
     expect(navigation.replace).not.toHaveBeenCalled();
   });
 });
+
+it("offers a replacement link when the reset code is missing", () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  render(<AuthForm mode="reset-password" />);
+  fireEvent.change(screen.getByLabelText("New password"), {
+    target: { value: "test-password" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Update password" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("missing its reset code");
+  expect(
+    screen.getByRole("link", { name: "Request a new recovery link" }),
+  ).toHaveAttribute("href", "/forgot-password");
+  expect(fetchMock).not.toHaveBeenCalled();
+});

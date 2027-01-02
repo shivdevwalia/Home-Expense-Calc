@@ -1,5 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { StaffDetails } from "@/components/staff-details";
 import type { ChartPoint, Person } from "@/lib/types";
@@ -151,4 +157,66 @@ it("keeps the form open when the advance itself was not saved", async () => {
     "Server unavailable.",
   );
   expect(screen.getByLabelText("Amount (₹)")).toHaveValue(1000);
+});
+
+it("ignores late loads and submits only the selections from loaded months", async () => {
+  let resolveFirst!: (records: Record<string, boolean>) => void;
+  api.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveFirst = resolve;
+      }),
+  );
+  render(details(meera));
+  const confirm = screen.getByRole("button", { name: "Confirm attendance" });
+  const month = screen.getByLabelText("Attendance month");
+  const change = (value: string) =>
+    fireEvent.change(month, { target: { value } });
+  expect(confirm).toBeDisabled();
+  expect(screen.getByLabelText("2026-11-02")).toBeDisabled();
+  expect(screen.getByRole("checkbox")).toBeDisabled();
+
+  api.mockResolvedValueOnce({ "2026-10-08": true });
+  change("2026-10");
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(screen.getByLabelText("2026-10-08"));
+  fireEvent.click(screen.getByLabelText("2026-10-09"));
+  await act(async () => resolveFirst({ "2026-11-01": true }));
+  expect(screen.getByLabelText("2026-10-09")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  change("2026-09");
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(screen.getByLabelText("2026-09-02"));
+  change("2026-10");
+  expect(screen.getByLabelText("2026-10-08")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  fireEvent.click(confirm);
+  await screen.findByText("Saved successfully");
+  const put = api.mock.calls.find(([, init]) => init?.method === "PUT");
+  expect(JSON.parse(put![1].body)).toEqual({
+    saved: { "2026-10-08": true },
+    selected: ["2026-10-09", "2026-09-02"],
+    visited_periods: ["2026-10-01", "2026-09-01"],
+    deduct_new: false,
+  });
+});
+
+it("requires a successful retry before editing attendance", async () => {
+  api.mockRejectedValueOnce(new Error("Could not load attendance."));
+  render(details(meera));
+  await screen.findByText("Could not load attendance.");
+  const confirm = screen.getByRole("button", { name: "Confirm attendance" });
+  expect(confirm).toBeDisabled();
+  api.mockResolvedValueOnce({ "2026-11-04": false });
+  fireEvent.click(screen.getByRole("button", { name: "Retry attendance" }));
+  await waitFor(() => expect(confirm).toBeEnabled());
+  expect(screen.getByLabelText("2026-11-04")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
 });

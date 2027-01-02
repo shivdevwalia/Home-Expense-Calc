@@ -82,29 +82,29 @@ export function AttendanceApproval({
               : "No salary deduction for this date."}
         </p>
       )}
-      <div className="mt-4 overflow-x-auto">
+      <div className="mt-4 overflow-x-auto [overflow-wrap:normal]">
         <table
-          className="w-full text-left text-sm"
+          className="w-full text-right text-sm tabular-nums"
           aria-label={`Proposed attendance changes for ${preview.label}`}
         >
           <thead>
-            <tr className="border-b border-[#dce5d2] text-xs text-[#6c7f60]">
-              <th className="py-2 pr-3">What changes</th>
-              <th className="px-3 py-2">Current</th>
-              <th className="px-3 py-2">After approval</th>
+            <tr className="border-b border-[#dce5d2] text-xs text-[#506561]">
+              <th className="py-2 pr-1 text-left">What changes</th>
+              <th className="pl-2 py-2">Current</th>
+              <th className="pl-2 py-2">After approval</th>
             </tr>
           </thead>
           <tbody>
             {rows.map(([label, key, monetary]) => (
               <tr key={key} className="border-b border-[#edf0e8]">
-                <th scope="row" className="py-3 pr-3 font-medium">
+                <th scope="row" className="py-3 pr-1 text-left font-medium">
                   {label}
                 </th>
-                <td className="px-3 py-3">{value(before, key, monetary)}</td>
-                <td className="px-3 py-3 font-semibold">
+                <td className="pl-2 py-3">{value(before, key, monetary)}</td>
+                <td className="pl-2 py-3 font-semibold">
                   {value(after, key, monetary)}
                   {key === "remaining_salary" && unchanged && (
-                    <span className="ml-2 text-xs font-normal text-[#6c7f60]">
+                    <span className="block text-xs font-normal text-[#506561]">
                       unchanged
                     </span>
                   )}
@@ -121,7 +121,7 @@ export function AttendanceApproval({
         </p>
       )}
       <details className="mt-3 text-sm">
-        <summary className="cursor-pointer text-[#6c7f60]">
+        <summary className="cursor-pointer text-[#506561]">
           Salary breakdown
         </summary>
         <div className="mt-2 grid gap-2">
@@ -144,12 +144,12 @@ export function AttendanceApproval({
         </p>
       )}
       {!hasComparison && (
-        <p className="mt-3 text-sm text-[#947749]">
+        <p className="mt-3 text-sm text-[#794e15]">
           This older preview does not include the full salary comparison. Cancel
           and request a fresh preview to see it.
         </p>
       )}
-      <p className="muted mt-3 text-xs">
+      <p className="muted mt-3 text-sm">
         Attendance edits affect the calculated remaining salary, not existing
         payment obligations. Any separate base-salary change appears in its own
         card.

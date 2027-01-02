@@ -1,0 +1,136 @@
+.chat {
+  display: grid;
+  grid-template-columns: 244px minmax(0, 1fr);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: white;
+  overflow-wrap: anywhere;
+}
+.chat button,
+.chat summary {
+  min-height: 44px;
+}
+.chat summary {
+  line-height: 1.5;
+  padding-block: 11px;
+  font-size: 14px;
+}
+
+.sidebar {
+  padding: 20px;
+  background: #f0f5f2;
+  border-radius: 18px 0 0 18px;
+  min-width: 0;
+}
+.threads {
+  display: grid;
+  margin-top: 16px;
+  gap: 4px;
+}
+.threads button {
+  padding: 10px 12px;
+  text-align: left;
+  font-size: 14px;
+  border-radius: 8px;
+}
+.threads button:hover {
+  background: #e1ece6;
+}
+.threads [aria-current="true"] {
+  background: #d5e9df;
+  color: #104b42;
+  font-weight: 620;
+}
+.privacy {
+  margin-top: 24px;
+  color: #506561;
+  font-size: 13px;
+}
+.panel {
+  min-width: 0;
+  padding: clamp(18px, 3vw, 40px);
+  display: flex;
+  flex-direction: column;
+}
+.suggestions {
+  display: grid;
+  margin: 20px auto 0;
+  max-width: 400px;
+}
+.suggestions button {
+  justify-content: start;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+  color: #10594d;
+  font-weight: 550;
+}
+.user,
+.reply {
+  font-size: 15px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  max-width: min(92%, 72ch);
+}
+.user {
+  width: fit-content;
+  margin-left: auto;
+  padding: 12px 18px;
+  border-radius: 16px 16px 4px 16px;
+  background: #e3f1ea;
+}
+.approval {
+  padding: 20px;
+  margin: 24px 0;
+  border-top: 4px solid #edac50;
+  background: #fbfaf5;
+  border-radius: 4px 4px 12px 12px;
+}
+
+@media (max-width: 1120px) {
+  .chat {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sidebar {
+    padding: 12px 16px;
+    border-radius: 18px 18px 0 0;
+  }
+  .threads {
+    display: flex;
+    overflow-x: auto;
+    margin: 4px -5px -5px;
+    padding: 5px;
+  }
+  .threads:empty,
+  .privacy {
+    display: none;
+  }
+  .threads button {
+    flex-shrink: 0;
+    max-width: 240px;
+  }
+}
+
+@media (max-width: 600px) {
+  .panel {
+    padding: 16px;
+  }
+  .approval {
+    margin-inline: -12px;
+    padding: 12px;
+  }
+  .approval button {
+    width: 100%;
+  }
+  .suggestions {
+    margin-top: 8px;
+  }
+  .panel form {
+    gap: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat button {
+    transition: none;
+  }
+}

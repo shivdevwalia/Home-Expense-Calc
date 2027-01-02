@@ -17,7 +17,7 @@ export function StaffCreationApproval({
         Currently not on the active staff list for this month. Added only after
         approval.
       </p>
-      <dl className="mt-4 grid grid-cols-[1fr_auto] gap-x-4 gap-y-3">
+      <dl className="mt-4 grid grid-cols-[1fr_auto] gap-x-3 gap-y-3 border-y border-[#dce5d2] py-4 tabular-nums [&>dd]:text-right">
         <dt>Monthly base pay</dt>
         <dd className="font-semibold">
           {rupees(String(after.base_salary))} / month
@@ -28,7 +28,7 @@ export function StaffCreationApproval({
         <dd>{rupees(String(after.unpaid_salary_obligation))}</dd>
       </dl>
       {after.reuses_history === true && (
-        <p className="mt-3 text-[#947749]">
+        <p className="mt-3 text-[#794e15]">
           Existing history is retained. Saved attendance and all-time advances
           still apply to remaining salary.
         </p>
