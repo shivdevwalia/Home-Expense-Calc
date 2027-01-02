@@ -36,7 +36,7 @@ MARCH, FEBRUARY, JANUARY, OCTOBER = (
     date(2024, 1, 1),
     date(2023, 10, 1),
 )
-HIGHER = "Your expenses this month are over 15% higher than last month."
+HIGHER = "Your expenses in March 2024 are over 15% higher than the month before."
 
 
 def signup(factory, email):
@@ -226,7 +226,7 @@ def test_absence_alerts_are_created_once_and_dropped_with_the_person(household):
     staff = person(s, "Anna")
     row = month(s, staff, MARCH, "100")
     absent(s, staff, *(MARCH + timedelta(days=i) for i in range(3)), deduct=False)
-    text = "Anna has been absent more than 2 days this month."
+    text = "Anna has been absent more than 2 days in March 2024."
     for _ in range(2):
         assert text in [x["text"] for x in s.dashboard()["alerts"]]
     s.db.scalar(select(Alert).where(Alert.text == text)).dismissed = True
@@ -234,6 +234,47 @@ def test_absence_alerts_are_created_once_and_dropped_with_the_person(household):
     s.db.get(StaffMonth, row).active = False
     s.dashboard()
     assert s.db.scalar(select(Alert).where(Alert.text == text)) is None
+
+
+def test_dismissed_alert_returns_for_a_later_month(household):
+    s = household
+    spend(s, FEBRUARY, "Gas", "100")
+    spend(s, MARCH, "Gas", "200")
+    assert [x["text"] for x in s.dashboard()["alerts"]] == [HIGHER]
+    s.db.scalar(select(Alert)).dismissed = True
+    assert s.dashboard()["alerts"] == []
+    s.period = date(2024, 4, 1)
+    spend(s, s.period, "Gas", "400")
+    assert [x["text"] for x in s.dashboard()["alerts"]] == [
+        "Your expenses in April 2024 are over 15% higher than the month before."
+    ]
+
+
+def test_alert_disappears_once_it_is_no_longer_true(household):
+    s = household
+    spend(s, FEBRUARY, "Gas", "100")
+    spend(s, MARCH, "Gas", "200")
+    assert [x["text"] for x in s.dashboard()["alerts"]] == [HIGHER]
+    spend(s, FEBRUARY, "Water", "500")
+    assert s.dashboard()["alerts"] == []
+
+
+def test_returning_staff_are_matched_whatever_the_letter_case(household):
+    s = household
+    meera = person(s, "Meera")
+    month(s, meera, FEBRUARY, "9000")
+    role = s.db.get(Staff, meera).role_id
+    result = s.add_staff(" meera ", role, "9500")
+    assert result["identity"] == str(meera)
+    assert [x["name"] for x in s.staff(MARCH)] == ["Meera"]
+    assert s.obligations()[-1]["label"].endswith(" - Meera")
+
+
+def test_returning_staff_prefer_the_exact_spelling_among_old_duplicates(household):
+    s = household
+    first, second = person(s, "Meera"), person(s, "meera")
+    role = s.db.get(Staff, first).role_id
+    assert s.add_staff("meera", role, "9500")["identity"] == str(second)
 
 
 def test_dashboard_locks_the_household_before_reading_it(staffed):

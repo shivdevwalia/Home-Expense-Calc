@@ -341,3 +341,18 @@ V2 is a working local Node.js/vanilla-JavaScript/SQLite application. It includes
 - Rewrote README in the previous GitHub README's feature-oriented style, renamed the project Household Expense Tracker, documented the implemented V3 stack and approval workflows, and omitted pictures. Preserved detailed local setup guidance in DEVELOPMENT.md.
 - GitHub authenticated push dry-run succeeded using existing Windows Git credentials. Publication completion is verified separately against the remote main ref.
 - Verification: 4 launcher tests and 13 frontend tests passed. Frontend tests required execution outside the restricted sandbox because esbuild could not resolve its configuration under the sandbox ACLs. No application implementation changed; backend and browser suites were not rerun for this publication.
+
+### Vercel build repair — 17 November 2026
+
+- Authenticated Vercel CLI access confirmed. Existing home-expense-calc project (prj_ZK7NqTORmyfljU44fOWD4BQ3ot4O) was configured with repository-root builds despite V3 Next.js living in frontend/.
+- Changed only rootDirectory to frontend; retained the Next.js framework preset and other project settings. Redeployed the failed production source at commit 4f8f89a using the existing Git-backed deployment.
+- Deployment dpl_8eeKjxEcC1EqdRkKdKxBwyLdKWAR reached Ready. Remote Next.js compilation, TypeScript, and static page generation passed. https://home-expense-calc.vercel.app returned HTTP 200. Existing production aliases also include hxcal.com and www.hxcal.com.
+- Remaining runtime configuration: BACKEND_URL is absent from Vercel environment metadata and /api/health returned HTTP 404. The build error is resolved; hosted FastAPI/PostgreSQL and backend connection still need setup before account/financial workflows can work. No production database was provisioned or imported in this repair.
+
+### Council quick fixes — 2 January 2027
+
+- Saving a staff change no longer reports failure when only the refresh afterwards fails, which had invited a duplicate advance.
+- Displayed money shows nonzero paise, including approval cards. Payroll rounding is unchanged.
+- Switching assistant conversations clears the previous approval card at once and ignores late replies. Sending waits for the opened history.
+- Returning staff are matched ignoring letter case, preferring an exact spelling. Existing duplicate people are not merged.
+- Alerts name their month and disappear once no longer true. No schema migration. Automated backups were excluded at the owner's request.

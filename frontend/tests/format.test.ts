@@ -1,12 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { monthLabel, rupees } from "@/lib/types";
 
-// The formatting used before the formatters were cached.
-const oldRupees = (value: string | number) =>
+const freshRupees = (value: string | number) =>
   new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    maximumFractionDigits: 0,
+    trailingZeroDisplay: "stripIfInteger",
   }).format(Number(value));
 const oldMonthLabel = (period: string) =>
   new Date(period.slice(0, 7) + "-01T12:00:00").toLocaleDateString("en-IN", {
@@ -56,11 +55,18 @@ it("formats rupees exactly as a new formatter would", () => {
     "null",
   ];
   for (let i = 0; i < 500; i++) values.push(i * 7919.37, String(i * 101.25));
-  for (const value of values) expect(rupees(value)).toBe(oldRupees(value));
-  expect(rupees("1234567.4")).toBe("₹12,34,567");
+  for (const value of values) expect(rupees(value)).toBe(freshRupees(value));
+  expect(rupees("1234567.4")).toBe("₹12,34,567.40");
   expect(rupees("abc")).toBe("₹NaN");
   for (const value of [undefined, null] as unknown as string[])
-    expect(rupees(value)).toBe(oldRupees(value));
+    expect(rupees(value)).toBe(freshRupees(value));
+});
+
+it("never hides paise, and leaves whole amounts short", () => {
+  expect(rupees("999.60")).toBe("₹999.60");
+  expect(rupees("0.40")).toBe("₹0.40");
+  expect(rupees("100.01")).not.toBe(rupees("100.49"));
+  expect(rupees("1000.00")).toBe("₹1,000");
 });
 
 it.each([

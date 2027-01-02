@@ -85,13 +85,23 @@ export function StaffDetails({
   async function write(endpoint: string, method: string, body?: unknown) {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       await api(endpoint, {
         method,
         headers: { "x-csrf-token": csrf },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      await Promise.all([onSaved(), reloadAdvances()]);
+      // The change is saved. A failed refresh must not look like a failed save, or saving
+      // again would record it twice.
+      try {
+        await Promise.all([onSaved(), reloadAdvances()]);
+      } catch {
+        setNotice(
+          "Your change was saved. Reload to refresh the latest records before editing again.",
+        );
+        return;
+      }
       setNotice("Saved successfully");
     } catch (e) {
       setError((e as Error).message);

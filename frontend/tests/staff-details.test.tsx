@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { StaffDetails } from "@/components/staff-details";
 import type { ChartPoint, Person } from "@/lib/types";
@@ -110,4 +110,46 @@ it("updates the salary chart for another year, person or saved salary", async ()
   history.asha = [row("2026-11-01", "9900")];
   render(details(staff("asha", "Asha Rao")));
   await bar("Nov 2026: ₹9,900");
+});
+
+it("does not invite a second advance when only the refresh after saving fails", async () => {
+  const onSaved = vi.fn().mockRejectedValue(new Error("Offline"));
+  render(
+    <StaffDetails
+      person={meera}
+      csrf="token"
+      onBack={() => {}}
+      onSaved={onSaved}
+    />,
+  );
+  await bar("Nov 2026: ₹8,500");
+  fireEvent.click(screen.getByRole("button", { name: "Add advance" }));
+  fireEvent.change(screen.getByLabelText("Amount (₹)"), {
+    target: { value: "1000" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save advance" }));
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Your change was saved.",
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Save advance" })).toBeNull(),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  const posts = api.mock.calls.filter(([, init]) => init?.method === "POST");
+  expect(posts).toHaveLength(1);
+});
+
+it("keeps the form open when the advance itself was not saved", async () => {
+  render(details(meera));
+  await bar("Nov 2026: ₹8,500");
+  fireEvent.click(screen.getByRole("button", { name: "Add advance" }));
+  fireEvent.change(screen.getByLabelText("Amount (₹)"), {
+    target: { value: "1000" },
+  });
+  api.mockRejectedValueOnce(new Error("Server unavailable."));
+  fireEvent.click(screen.getByRole("button", { name: "Save advance" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Server unavailable.",
+  );
+  expect(screen.getByLabelText("Amount (₹)")).toHaveValue(1000);
 });

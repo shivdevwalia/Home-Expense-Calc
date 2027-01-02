@@ -239,11 +239,19 @@ class HouseholdService:
         )
         if duplicate:
             raise HTTPException(409, "This person is already active in that role")
+        # "meera" is the returning Meera. Older duplicates may exist: prefer the exact spelling.
         staff = self.db.scalar(
-            select(Staff).where(
-                Staff.household_id == self.scope, Staff.role_id == role_id, Staff.name == name
+            select(Staff)
+            .where(
+                Staff.household_id == self.scope,
+                Staff.role_id == role_id,
+                Staff.normalized_name == name.casefold(),
             )
+            .order_by(Staff.name != name, Staff.created_at, Staff.id)
+            .limit(1)
         )
+        if staff:
+            name = staff.name
         month = (
             None
             if staff is None
@@ -619,21 +627,28 @@ class HouseholdService:
                 months, carried_salaries(self.db, self.scope, months), strict=True
             )
         )
+        # Each text names its month, so dismissing one never hides a later month's alert.
+        label = f"{self.period:%B %Y}"
         notices = []
         if spending_increased(current, previous):
-            notices.append(("Your expenses this month are over 15% higher than last month.", None))
+            notices.append(
+                (f"Your expenses in {label} are over 15% higher than the month before.", None)
+            )
         names = {x["name"] for x in active}
         for person in active:
             if person["calculation"]["absences"] > 2:
                 notices.append(
                     (
-                        person["name"] + " has been absent more than 2 days this month.",
+                        f"{person['name']} has been absent more than 2 days in {label}.",
                         person["name"],
                     )
                 )
         existing = self.db.scalars(select(Alert).where(Alert.household_id == self.scope)).all()
+        current_texts = {text for text, _ in notices}
         for alert in existing:
-            if alert.staff_name and alert.staff_name not in names:
+            departed = alert.staff_name and alert.staff_name not in names
+            resolved = not alert.dismissed and alert.text not in current_texts
+            if departed or resolved:
                 self.db.delete(alert)
         texts = {x.text for x in existing}
         for text, name in notices:

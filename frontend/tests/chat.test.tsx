@@ -189,3 +189,75 @@ it("gives a failed question back and retries it under the same id", async () => 
     .mock.calls.map(([, init]) => JSON.parse(init.body as string).request_id);
   expect(ids[0]).toBe(ids[1]);
 });
+
+function twoChats() {
+  const replies: Record<string, { resolve: Function; reject: Function }> = {};
+  vi.mocked(api).mockImplementation((path) => {
+    if (path === "/ai/status") return Promise.resolve({ configured: true });
+    if (path === "/ai/conversations")
+      return Promise.resolve([
+        { id: "a", title: "Chat" },
+        { id: "b", title: "Chat" },
+      ]);
+    return new Promise((resolve, reject) => {
+      replies[path.split("/").pop()!] = { resolve, reject };
+    });
+  });
+  render(<ChatWorkspace csrf="test" onChanged={async () => {}} />);
+  return replies;
+}
+const card = () =>
+  screen.queryByRole("region", { name: "Review proposed financial changes" });
+it("never shows a slow conversation's approval under the one opened after it", async () => {
+  const replies = twoChats();
+  fireEvent.click(await screen.findByRole("button", { name: "Chat 1" }));
+  await waitFor(() => expect(replies.b).toBeDefined());
+  replies.b.resolve({
+    messages: [{ role: "user", content: "Question in B" }],
+    approval: null,
+  });
+  await screen.findByText("Question in B");
+  replies.a.resolve({
+    messages: [{ role: "user", content: "Question in A" }],
+    approval: proposal,
+  });
+  await new Promise((done) => setTimeout(done));
+  expect(card()).toBeNull();
+  expect(screen.queryByText("Question in A")).toBeNull();
+  expect(screen.getByText("Question in B")).toBeVisible();
+});
+it("removes the approval card at once on leaving its conversation, even if the next fails", async () => {
+  const replies = twoChats();
+  await waitFor(() => expect(replies.a).toBeDefined());
+  replies.a.resolve({ messages: [], approval: proposal });
+  await waitFor(() => expect(card()).not.toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Chat 1" }));
+  expect(card()).toBeNull();
+  replies.b.reject(new Error("Could not load."));
+  await screen.findByText("Could not load.");
+  expect(card()).toBeNull();
+});
+it("reports an approved change as done even when reloading the chat fails", async () => {
+  let decided = false;
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === "/ai/status") return { configured: true };
+    if (path === "/ai/conversations") return [{ id: "a", title: "Chat" }];
+    if (path.startsWith("/ai/approvals/")) {
+      decided = true;
+      return { approval: null, outcome: { status: "executed" } };
+    }
+    if (decided) throw new Error("Offline");
+    return { messages: [], approval: proposal };
+  });
+  const changed = vi.fn().mockResolvedValue(undefined);
+  render(<ChatWorkspace csrf="test" onChanged={changed} />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Approve exact changes" }),
+  );
+  await screen.findByText("Offline");
+  expect(
+    screen.getByText("Approved changes completed and verified."),
+  ).toBeVisible();
+  expect(card()).toBeNull();
+  expect(changed).toHaveBeenCalledTimes(1);
+});
