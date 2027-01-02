@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.api.agent import assistant_failed, warm_assistant
+from app.api.agent import assistant_failed, close_assistant, warm_assistant
 from app.api.agent import router as agent_router
 from app.api.auth import router as auth_router
 from app.api.household import router as household_router
@@ -24,6 +24,7 @@ async def lifespan(app):
     # Not awaited: the API answers while the assistant libraries load.
     Thread(target=warm_assistant, name="warm-assistant", daemon=True).start()
     yield
+    close_assistant()
 
 
 app = FastAPI(title="Home Expense Calculator V3", version="3.0.0", lifespan=lifespan)
@@ -45,7 +46,7 @@ async def security_boundary(request: Request, call_next):
             "request_failed request_id=%s category=%s", request_id, type(error).__name__
         )
         response = JSONResponse({"detail": "Request failed. Please try again."}, status_code=500)
-    response.headers["Cache-Control"] = "no-store"
+    response.headers.setdefault("Cache-Control", "no-store")
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Request-ID"] = request_id

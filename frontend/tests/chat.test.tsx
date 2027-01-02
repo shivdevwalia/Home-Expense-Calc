@@ -2,8 +2,8 @@ import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "@/components/chat-workspace";
-import { api } from "@/lib/api";
-vi.mock("@/lib/api", () => ({ api: vi.fn() }));
+import { api, streamApi } from "@/lib/api";
+vi.mock("@/lib/api", () => ({ api: vi.fn(), streamApi: vi.fn() }));
 afterEach(() => vi.resetAllMocks());
 const proposal = {
   approval: "approval-1",
@@ -30,8 +30,6 @@ it("requires a separate exact approval control and submits no replacement action
     if (path === "/ai/conversations" && init?.method === "POST")
       return { id: "conversation-1" };
     if (path === "/ai/conversations") return [];
-    if (path.endsWith("/messages"))
-      return { answer: "Review changes", approval: proposal, outcome: null };
     if (path === "/ai/approvals/approval-1") {
       reviewed = true;
       return { approval: null, outcome: { status: "executed" } };
@@ -43,6 +41,11 @@ it("requires a separate exact approval control and submits no replacement action
       ],
       approval: reviewed ? null : proposal,
     };
+  });
+  vi.mocked(streamApi).mockResolvedValue({
+    answer: "Review changes",
+    approval: proposal,
+    outcome: null,
   });
   const changed = vi.fn().mockResolvedValue(undefined);
   render(<ChatWorkspace csrf="test-csrf" onChanged={changed} />);
@@ -110,9 +113,11 @@ it("shows the exact removal dates for a month clear without submitting approval"
     if (path === "/ai/conversations" && init?.method === "POST")
       return { id: "bulk-chat" };
     if (path === "/ai/conversations") return [];
-    if (path.endsWith("/messages"))
-      return { answer: "Review changes", approval: bulk };
     return { messages: [], approval: bulk };
+  });
+  vi.mocked(streamApi).mockResolvedValue({
+    answer: "Review changes",
+    approval: bulk,
   });
   render(<ChatWorkspace csrf="test" onChanged={async () => {}} />);
   await waitFor(() =>
@@ -134,4 +139,53 @@ it("shows the exact removal dates for a month clear without submitting approval"
       .mocked(api)
       .mock.calls.some(([path]) => path.startsWith("/ai/approvals/")),
   ).toBe(false);
+});
+
+function emptyChat() {
+  vi.mocked(api).mockImplementation(async (path, init) => {
+    if (path === "/ai/status") return { configured: true };
+    if (init?.method === "POST") return { id: "c1", title: "Conversation" };
+    return [];
+  });
+  render(<ChatWorkspace csrf="test" onChanged={async () => {}} />);
+}
+async function ask(question: string) {
+  const box = screen.getByLabelText("Ask about your household");
+  await waitFor(() => expect(box).not.toBeDisabled());
+  fireEvent.change(box, { target: { value: question } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  return box;
+}
+it("shows the question at once, then text as it arrives, then the final answer", async () => {
+  let finish = (_: unknown) => {};
+  vi.mocked(streamApi).mockImplementation((_path, _init, onText) => {
+    onText("You spent");
+    return new Promise((resolve) => (finish = resolve as typeof finish));
+  });
+  emptyChat();
+  const box = await ask("How are we doing?");
+  await screen.findByText("You spent");
+  expect(screen.getByText("How are we doing?")).toBeVisible();
+  expect(box).toHaveValue("");
+  const calls = vi.mocked(api).mock.calls.length;
+  finish({ answer: "You spent ₹5.", approval: null, outcome: null });
+  await screen.findByText("You spent ₹5.");
+  expect(screen.queryByText("You spent")).toBeNull();
+  // The answer is already here: no second request reloads the conversation.
+  expect(vi.mocked(api).mock.calls.length).toBe(calls);
+});
+it("gives a failed question back and retries it under the same id", async () => {
+  vi.mocked(streamApi)
+    .mockRejectedValueOnce(new Error("Please try again."))
+    .mockResolvedValueOnce({ answer: "Done.", approval: null, outcome: null });
+  emptyChat();
+  const box = await ask("What is due?");
+  await screen.findByRole("alert");
+  expect(box).toHaveValue("What is due?");
+  await ask("What is due?");
+  await screen.findByText("Done.");
+  const ids = vi
+    .mocked(streamApi)
+    .mock.calls.map(([, init]) => JSON.parse(init.body as string).request_id);
+  expect(ids[0]).toBe(ids[1]);
 });

@@ -133,6 +133,7 @@ def test_every_model_route_and_readiness_check_queues():
     # First, so a chat waiting for its turn does not occupy a DB slot.
     assert slots("/ai/conversations/{identifier}/messages")[0] is core.ai_slot
     assert slots("/ai/conversations/{identifier}/resume")[0] is core.ai_slot
+    assert slots("/ai/conversations/{identifier}/messages/stream")[0] is core.ai_slot
     assert core.db_slot in slots("/api/ready")
     assert core.AI_SLOTS < core.DB_SLOTS < 40
     pool = core.session_factory().kw["bind"].pool

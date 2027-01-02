@@ -44,7 +44,7 @@ barrier = Barrier(8)
 def use(_):
     barrier.wait()
     agent.load_assistant()
-    return agent.build_graph, agent.saver, agent.HumanMessage, agent.Command
+    return agent.build_graph, agent.workflow_lock, agent.HumanMessage, agent.Command
 with ThreadPoolExecutor(8) as pool:
     results = list(pool.map(use, range(8)))
 assert len(set(results)) == 1

@@ -1,0 +1,30 @@
+[project]
+name = "home-expense-mcp"
+version = "0.1.0"
+description = "MCP server that lets AI agents use the Home Expense V3 app through its REST API"
+requires-python = ">=3.12,<3.14"
+dependencies = ["mcp>=1.9,<2", "httpx>=0.28,<1"]
+
+[project.scripts]
+home-expense-mcp = "home_expense_mcp.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["home_expense_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

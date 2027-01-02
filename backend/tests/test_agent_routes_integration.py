@@ -1,3 +1,4 @@
+import json
 import os
 from uuid import uuid4
 
@@ -78,7 +79,7 @@ def test_same_attendance_question_reloads_after_external_edit(
         model = Model(responses)
         monkeypatch.setattr("app.agents.graph.ChatOpenAI", lambda **kwargs: model)
         chat_url = f"/api/ai/conversations/{conversation}/messages"
-        question = "Who was absent more than two days this month?"
+        question = "Which helper missed more than two days?"  # Nothing is read ahead for this.
         first = client.post(
             chat_url, headers=headers, json={"request_id": str(uuid4()), "content": question}
         )
@@ -374,3 +375,99 @@ def test_failed_prepare_leaves_nothing_behind(postgres, monkeypatch, database_er
         with postgres() as db:
             assert [str(x) for x in db.scalars(select(Approval.id))] == [proposal["approval"]]
             assert db.scalar(select(Expense)) is None
+
+
+class StreamingModel(Model):
+    """Sends every answer in pieces, like the provider."""
+
+    def stream(self, messages):
+        from langchain_core.messages import AIMessageChunk
+
+        self.seen = messages
+        for piece in self.responses.pop(0):
+            if isinstance(piece, Exception):
+                raise piece
+            yield AIMessageChunk(**piece)
+
+
+def ask(client, headers, conversation, content):
+    response = client.post(
+        f"/api/ai/conversations/{conversation}/messages/stream",
+        headers=headers,
+        json={"request_id": str(uuid4()), "content": content},
+    )
+    return response, [json.loads(line) for line in response.text.splitlines()]
+
+
+def test_stream_sends_text_then_the_saved_answer(postgres, monkeypatch):
+    with TestClient(app) as client:
+        headers, conversation, _ = initialize(postgres, monkeypatch, client)
+        model = StreamingModel([[{"content": "Nothing "}, {"content": "spent yet."}]])
+        monkeypatch.setattr("app.agents.graph.ChatOpenAI", lambda **kwargs: model)
+        response, events = ask(client, headers, conversation, "Describe my spending this month")
+        assert response.headers["cache-control"] == "no-store, no-transform"
+        assert [e.get("text") for e in events[:-1]] == ["Nothing ", "spent yet."]
+        assert events[-1]["type"] == "done"
+        assert events[-1]["result"]["answer"] == "Nothing spent yet."
+        # One model call: the records were read before it and are shown as its evidence.
+        assert events[-1]["result"]["evidence"][0]["query"]["operation"] == "expenses"
+        assert model.seen[-1].type == "tool"
+        history = client.get(f"/api/ai/conversations/{conversation}").json()["messages"]
+        assert [m["content"] for m in history] == [
+            "Describe my spending this month",
+            "Nothing spent yet.",
+        ]
+
+
+def test_stream_failures_are_clean_and_resumable(postgres, monkeypatch):
+    with TestClient(app, raise_server_exceptions=False) as client:
+        headers, conversation, sub = initialize(postgres, monkeypatch, client)
+        args = json.dumps({"actions": [expense_change(sub)["args"]["actions"][0]]})
+        cut_off = {"name": "prepare_changes", "args": args[:-1], "id": "cut", "index": 0}
+        model = StreamingModel(
+            [
+                [TimeoutError("provider internals")],
+                [{"content": "Partial"}, TimeoutError("provider internals")],
+                [{"content": "", "tool_call_chunks": [cut_off]}],
+            ]
+        )
+        monkeypatch.setattr("app.agents.graph.ChatOpenAI", lambda **kwargs: model)
+        # Before any text it is an ordinary HTTP error, afterwards an event.
+        response, _ = ask(client, headers, conversation, "Hello")
+        assert response.status_code == 500 and "internals" not in response.text
+        for status, detail in [(200, "Request failed"), (503, "cut off")]:
+            conversation = client.post("/api/ai/conversations", headers=headers).json()["id"]
+            response, events = ask(client, headers, conversation, "Hello")
+            assert response.status_code == status and "internals" not in response.text
+            assert detail in events[-1]["detail"]
+        with postgres() as db:
+            assert db.scalar(select(Approval)) is None
+        model.responses = [AIMessage(content="Hello there.")]
+        resumed = client.post(f"/api/ai/conversations/{conversation}/resume", headers=headers)
+        assert resumed.json()["answer"] == "Hello there."
+        other = client.post(
+            f"/api/ai/conversations/{uuid4()}/messages/stream",
+            headers=headers,
+            json={"request_id": str(uuid4()), "content": "Hello"},
+        )
+        assert other.status_code == 404
+
+
+def test_common_questions_need_no_model_and_are_never_stale(postgres, monkeypatch):
+    with TestClient(app) as client:
+        headers, conversation, sub = initialize(postgres, monkeypatch, client)
+        monkeypatch.setattr("app.agents.graph.ChatOpenAI", lambda **kwargs: Model([]))
+
+        def answer(question):
+            return ask(client, headers, conversation, question)[1][-1]["result"]
+
+        question = "How much did I spend this month?"
+        assert " is ₹0: " in answer(question)["answer"]
+        saved = client.put(f"/api/expenses/{sub}", headers=headers, json={"amount": "1234"})
+        assert saved.status_code == 200, saved.text
+        result = answer(question)
+        assert " is ₹1,234: " in result["answer"]
+        assert result["evidence"][0]["query"]["operation"] == "expenses"
+        assert answer("Which bills are unpaid?")["answer"] == "There are no unpaid bills on record."
+        nobody = answer("Who was absent more than twice this month?")["answer"]
+        assert nobody.startswith("Nobody was absent more than 2 days")
