@@ -83,3 +83,8 @@ def get_db(_slot=Depends(db_slot, scope="function")):
         except Exception:
             session.rollback()
             raise
+
+
+def get_stream_db(_slot=Depends(db_slot, scope="request")):
+    """get_db for a streamed answer: kept until the last byte, not until the route returns."""
+    yield from get_db(None)

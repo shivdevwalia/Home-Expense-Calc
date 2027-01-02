@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
 from app.core.config import settings
-from app.core.db import get_db
+from app.core.db import get_db, get_stream_db
 from app.models.tables import Household, Session, User
 
 passwords = PasswordHash.recommended()
@@ -90,3 +90,9 @@ def authenticated(
     if not user or not household:
         raise HTTPException(401, "Sign in to continue")
     return user, household
+
+
+def authenticated_stream(
+    request: Request, db: DbSession = Depends(get_stream_db, scope="request")
+) -> tuple[User, Household]:
+    return authenticated(request, db)

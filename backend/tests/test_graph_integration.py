@@ -257,7 +257,7 @@ def test_graph_executes_scoped_read_tools_and_retains_followup_context(postgres)
             },
             config,
         )
-        assert result["evidence"][0]["result"]["periods"][0]["amount"] == "0.00"
+        assert result["evidence"][-1]["result"]["periods"][0]["amount"] == "0.00"
         assert any(isinstance(m, ToolMessage) for m in model.inputs[1])
         graph.invoke(
             {"messages": [HumanMessage(content="What about earlier?")], "steps": 0}, config

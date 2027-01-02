@@ -354,6 +354,20 @@ class HouseholdService:
         ).all()
         return {x.day.isoformat(): x.deduct for x in records if x.day.replace(day=1) in periods}
 
+    def attendance_by_staff(self, staff_ids, period):
+        """attendance() of many people for one month, in one query."""
+        days = {identity: {} for identity in staff_ids}
+        for x in self.db.scalars(
+            select(Absence).where(
+                Absence.household_id == self.scope,
+                Absence.staff_id.in_(staff_ids),
+                Absence.day >= period,
+                Absence.day < shift_month(period, 1),
+            )
+        ):
+            days[x.staff_id][x.day.isoformat()] = x.deduct
+        return days
+
     def set_attendance(self, staff_id, body: AttendanceInput):
         self.lock()
         self.get(Staff, staff_id)

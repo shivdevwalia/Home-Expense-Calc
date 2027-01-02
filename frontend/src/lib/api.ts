@@ -45,15 +45,60 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     .catch(() => ({ detail: "Server unavailable. Please try again." }));
   if (signature && (r.ok || r.status < 500)) pendingWrites.delete(signature);
   if (r.ok && path === "/auth/logout") pendingWrites.clear();
-  if (!r.ok) {
-    const detail = body.detail;
-    throw new Error(
-      typeof detail === "string"
-        ? detail
-        : Array.isArray(detail)
-          ? detail.map((e: { message: string }) => e.message).join("; ")
-          : "Request failed",
-    );
-  }
+  if (!r.ok) throw failure(body.detail);
   return body as T;
+}
+function failure(detail: unknown) {
+  return new Error(
+    typeof detail === "string"
+      ? detail
+      : Array.isArray(detail)
+        ? detail.map((e: { message: string }) => e.message).join("; ")
+        : "Request failed",
+  );
+}
+// POST to a route that answers with one JSON event per line. onText receives the text so far;
+// the returned result is the authoritative answer.
+export async function streamApi<T>(
+  path: string,
+  init: RequestInit,
+  onText: (text: string) => void,
+): Promise<T> {
+  const r = await fetch(`/api${path}`, {
+    ...init,
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      ...Object.fromEntries(new Headers(init.headers)),
+    },
+  });
+  if (!r.ok || !r.body) {
+    const body = await r
+      .json()
+      .catch(() => ({ detail: "Server unavailable. Please try again." }));
+    throw failure(body.detail);
+  }
+  const reader = r.body.getReader(),
+    decoder = new TextDecoder();
+  let pending = "",
+    text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const lines = (pending + decoder.decode(value, { stream: true })).split(
+      "\n",
+    );
+    pending = lines.pop() || "";
+    const before = text;
+    for (const line of lines) {
+      const event = JSON.parse(line);
+      if (event.type === "done") return event.result as T;
+      if (event.type === "error") throw failure(event.detail);
+      if (event.type === "text") text += event.text;
+    }
+    if (text !== before) onText(text);
+  }
+  throw new Error("The connection was interrupted. Please try again.");
 }

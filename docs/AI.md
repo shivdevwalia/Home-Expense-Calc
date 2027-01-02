@@ -28,11 +28,18 @@ Execution obtains household/approval locks, revalidates the exact preview and ve
 
 Operational conversation/checkpoint/approval/audit metadata is saved without a separate financial approval; no expense, salary, absence, advance or payment is changed until the approval control is used. Compound-action previews and failure scenarios need continued regression coverage; see `PROGRESS.md` for exact tested scope.
 
+## Response time
+
+- **Connections.** `localhost` in `DATABASE_URL` becomes `127.0.0.1`: on Windows it resolves to IPv6 first, which Docker does not publish, and each new connection waited out the 5 s timeout. The conversation lock and the checkpointer share one pooled connection. The provider connection is kept for 240 s and opened when the chat page loads (an unauthenticated request without data).
+- **Reads before the first model call.** `app/agents/fast_reads.py` recognizes the records a question needs and the server reads them first, which saves a model round trip. When unsure (unresolved period, follow-up that refers back) it reads nothing and the ordinary workflow, including the forced fresh read, applies. The model keeps its tools either way.
+- **Answers without a model.** Exactly worded questions for a month's total, unpaid bills, or absences above a count are answered from the same read with a fixed sentence. Anything else in the question sends it to the model.
+- **Streaming.** Newline-separated JSON events: `text` pieces, then one `done` (the authoritative result) or `error`. Errors before the first text keep their HTTP status. A forced fresh read is never streamed before it is verified. If the browser disconnects, the answer is still finished and saved.
+
 ## Bounds and privacy
 
 History returns the latest 100 persisted messages with an older-page cursor; the UI can load earlier pages. Provider context is separately limited to the latest20 messages and a24,000-character budget. Evidence tables display server-returned record snapshots, totals and comparison drivers. Compound previews compute the combined final salary consequences before approval. A malformed approval digest is rejected before checkpoint resumption; failed turns can resume without duplicating user messages or approved writes.
 
-Defaults: 8 model/tool steps, max8 proposed actions, at most12 compared periods, max100 read records per result, last20 messages for model context, max1500 output tokens per model turn, max20s provider call,45s checked workflow deadline, recursion limit24,20 AI requests/user/15min. Limits are not a guaranteed currency-denominated spend cap. The workflow checks its deadline between steps; an in-flight provider call can finish after that boundary. Streaming token output is not implemented; UI shows execution state and final results.
+Defaults: 8 model/tool steps, max8 proposed actions, at most12 compared periods, max100 read records per result, last20 messages for model context, max1500 output tokens per model turn, max20s provider call,45s checked workflow deadline, recursion limit24,20 AI requests/user/15min. Limits are not a guaranteed currency-denominated spend cap. The workflow checks its deadline between steps; an in-flight provider call can finish after that boundary. The UI streams text through `/messages/stream`; `/messages` still returns one JSON result.
 
 No arbitrary tool execution, external browsing, RAG or vector database is added. LangSmith tracing is disabled during graph API runs. Access logs are disabled in documented server commands; exception logging records only a request ID/type, not SQL values, tokens or prompts. OpenAI key stays in backend settings as SecretStr. No live model call is made by standard tests. Read outputs are bounded, but report/service query counts still need performance review for large households.
 

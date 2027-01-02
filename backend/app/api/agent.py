@@ -1,6 +1,7 @@
 import logging
 import secrets
-from threading import Lock
+import time
+from threading import Lock, Thread
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,7 +10,8 @@ from sqlalchemy import and_, or_, select
 
 from app.agents.actions import ApprovalDecision
 from app.agents.approvals import ApprovalService
-from app.api.dependencies import service
+from app.api.dependencies import service, stream_service
+from app.api.live import LiveResponse
 from app.core.config import settings
 from app.core.db import ai_slot
 from app.models.tables import Approval, Conversation, Message
@@ -19,6 +21,9 @@ from app.services.rate_limit import limit
 
 router = APIRouter(prefix="/ai", tags=["assistant"])
 CALLS_MODEL = [Depends(ai_slot, scope="function")]  # Put this on every route that can.
+STREAMS_MODEL = [Depends(ai_slot, scope="request")]
+PROVIDER_WARM_SECONDS = 120
+_provider_warmed = float("-inf")
 _assistant_lock = Lock()
 _assistant = "loading"
 
@@ -33,7 +38,7 @@ def load_assistant():
     Call it before taking any database lock. A failed import raises and is retried next time.
     """
     global _assistant, AIMessage, HumanMessage, Command, tracing_context
-    global saver, workflow_lock, build_graph
+    global workflow_lock, close_pools, build_graph, provider_http, warm_provider
     with _assistant_lock:
         if _assistant == "loaded":
             return
@@ -42,8 +47,8 @@ def load_assistant():
             from langgraph.types import Command
             from langsmith import tracing_context
 
-            from app.agents.checkpoints import saver, workflow_lock
-            from app.agents.graph import build_graph
+            from app.agents.checkpoints import close_pools, workflow_lock
+            from app.agents.graph import build_graph, provider_http, warm_provider
 
             _assistant = "loaded"
         except Exception:
@@ -54,12 +59,28 @@ def load_assistant():
 def warm_assistant():
     try:
         load_assistant()
+        provider_http()  # Loading the certificates takes a quarter of a second.
     except Exception as error:
         logging.getLogger("home_expense").critical(
             "assistant_unavailable category=%s module=%s",
             type(error).__name__,
             getattr(error, "name", None),
         )
+
+
+def close_assistant():
+    if _assistant == "loaded":
+        close_pools()
+
+
+def warm_provider_soon():
+    """The chat page was opened, so a question is likely: connect to the provider meanwhile."""
+    global _provider_warmed
+    if settings().environment == "test" or _assistant != "loaded":
+        return
+    if time.monotonic() - _provider_warmed > PROVIDER_WARM_SECONDS:
+        _provider_warmed = time.monotonic()
+        Thread(target=warm_provider, name="warm-provider", daemon=True).start()
 
 
 def __getattr__(name):
@@ -69,7 +90,9 @@ def __getattr__(name):
         "HumanMessage",
         "Command",
         "tracing_context",
-        "saver",
+        "close_pools",
+        "provider_http",
+        "warm_provider",
         "workflow_lock",
         "build_graph",
     }:
@@ -119,6 +142,8 @@ def public_state(graph, config):
 @router.get("/status")
 def status(s: HouseholdService = Depends(service, scope="function")):
     enabled = bool(settings().openai_api_key.get_secret_value() and settings().openai_model)
+    if enabled:
+        warm_provider_soon()
     return {"configured": enabled, "model": settings().openai_model or None}
 
 
@@ -188,6 +213,28 @@ def history(
 def chat(
     identifier: UUID, body: ChatInput, s: HouseholdService = Depends(service, scope="function")
 ):
+    return answer_message(identifier, body, s)
+
+
+@router.post("/conversations/{identifier}/messages/stream", dependencies=STREAMS_MODEL)
+def chat_stream(
+    identifier: UUID,
+    body: ChatInput,
+    s: HouseholdService = Depends(stream_service, scope="request"),
+):
+    """The same answer as chat(), with its text sent while the model writes it."""
+
+    def work(on_text):
+        try:
+            return answer_message(identifier, body, s, on_text)
+        except Exception:
+            s.db.rollback()  # The error may be sent as an event, which get_db never sees.
+            raise
+
+    return LiveResponse(work)
+
+
+def answer_message(identifier, body, s, on_text=None):
     if not settings().openai_api_key.get_secret_value() or not settings().openai_model:
         raise HTTPException(503, "Configure the backend OpenAI key and OPENAI_MODEL first")
     load_assistant()
@@ -195,11 +242,10 @@ def chat(
     s.get(Conversation, identifier, lock=True)
     config = graph_config(s, identifier)
     with (
-        workflow_lock(s.scope, identifier),
+        workflow_lock(s.scope, identifier) as checkpointer,
         tracing_context(enabled=False),
-        saver() as checkpointer,
     ):
-        graph = build_graph(s, identifier, checkpointer)
+        graph = build_graph(s, identifier, checkpointer, on_text=on_text)
         snapshot = graph.get_state(config)
         previous = s.db.scalar(
             select(Message).where(
@@ -267,9 +313,8 @@ def decide(
     load_assistant()
     config = graph_config(s, approval.conversation_id)
     with (
-        workflow_lock(s.scope, approval.conversation_id),
+        workflow_lock(s.scope, approval.conversation_id) as checkpointer,
         tracing_context(enabled=False),
-        saver() as checkpointer,
     ):
         # No model call happens when resuming an approval; graph execution is deterministic.
         graph = build_graph(s, approval.conversation_id, checkpointer)
@@ -308,9 +353,8 @@ def resume(identifier: UUID, s: HouseholdService = Depends(service, scope="funct
     load_assistant()
     config = graph_config(s, identifier)
     with (
-        workflow_lock(s.scope, identifier),
+        workflow_lock(s.scope, identifier) as checkpointer,
         tracing_context(enabled=False),
-        saver() as checkpointer,
     ):
         graph = build_graph(s, identifier, checkpointer)
         snapshot = graph.get_state(config)

@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 ROOT = Path(__file__).resolve().parents[3]
 LEGACY_ENV = ROOT.parent / "home-expense" / ".env"
@@ -19,7 +20,7 @@ class Settings(BaseSettings):
     )
     environment: Literal["development", "test", "production"] = "development"
     database_url: SecretStr = SecretStr(
-        "postgresql+psycopg://home_expense:local-development-only@localhost:5433/home_expense_v3"
+        "postgresql+psycopg://home_expense:local-development-only@127.0.0.1:5433/home_expense_v3"
     )
     allowed_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
     allowed_hosts: list[str] = ["localhost", "127.0.0.1", "testserver"]
@@ -43,6 +44,12 @@ class Settings(BaseSettings):
     def postgres_only(cls, value: SecretStr) -> SecretStr:
         if not value.get_secret_value().startswith("postgresql+psycopg://"):
             raise ValueError("V3 requires a PostgreSQL psycopg connection")
+        # Windows tries "localhost" as ::1 first. Docker publishes only 127.0.0.1 and the attempt
+        # hangs, so every new connection would wait for the whole connect timeout.
+        url = make_url(value.get_secret_value())
+        if url.host == "localhost":
+            url = url.set(host="127.0.0.1")
+            return SecretStr(url.render_as_string(hide_password=False))
         return value
 
     @model_validator(mode="after")

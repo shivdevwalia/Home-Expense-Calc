@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
-from app.core.db import get_db
+from app.core.db import get_db, get_stream_db
 from app.main import app
 from app.models import Base
 
@@ -41,6 +41,7 @@ def postgres():
                 raise
 
     app.dependency_overrides[get_db] = override
+    app.dependency_overrides[get_stream_db] = override
     try:
         yield factory
     finally:

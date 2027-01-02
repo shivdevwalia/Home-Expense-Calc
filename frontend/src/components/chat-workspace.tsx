@@ -4,7 +4,7 @@ import { Check, MessageCircle, Plus, Send, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AttendanceApproval } from "@/components/attendance-approval";
 import { StaffCreationApproval } from "@/components/staff-creation-approval";
-import { api } from "@/lib/api";
+import { api, streamApi } from "@/lib/api";
 import { rupees } from "@/lib/types";
 type Preview = {
   label: string;
@@ -61,18 +61,13 @@ export function ChatWorkspace({
     [approval, setApproval] = useState<Approval | null>(null),
     [input, setInput] = useState(""),
     [busy, setBusy] = useState(false),
+    [partial, setPartial] = useState(""),
     [error, setError] = useState(""),
     [outcome, setOutcome] = useState<Outcome | null>(null),
     [olderCursor, setOlderCursor] = useState<string | null>(null),
     [evidence, setEvidence] = useState<Evidence[]>([]),
     [retry, setRetry] = useState<{ id: string; content: string } | null>(null);
   const headers = { "x-csrf-token": csrf };
-  async function list() {
-    const rows =
-      await api<{ id: string; title: string }[]>("/ai/conversations");
-    setConversations(rows);
-    return rows;
-  }
   async function open(id: string) {
     setConversation(id);
     setError("");
@@ -100,11 +95,11 @@ export function ChatWorkspace({
       .catch((e) => setError(e.message));
   }, []);
   async function create() {
-    const item = await api<{ id: string }>("/ai/conversations", {
+    const item = await api<{ id: string; title: string }>("/ai/conversations", {
       method: "POST",
       headers,
     });
-    await list();
+    setConversations((previous) => [item, ...previous]);
     setConversation(item.id);
     setMessages([]);
     setApproval(null);
@@ -117,32 +112,47 @@ export function ChatWorkspace({
   async function send(e: FormEvent) {
     e.preventDefault();
     if (!input.trim() || busy || approval) return;
+    const content = input,
+      request =
+        retry?.content === content
+          ? retry
+          : { id: crypto.randomUUID(), content };
     setBusy(true);
     setError("");
+    setOutcome(null);
+    setEvidence([]);
+    setInput("");
     try {
-      const id = conversation || (await create()),
-        request =
-          retry?.content === input
-            ? retry
-            : { id: crypto.randomUUID(), content: input };
+      const id = conversation || (await create());
+      // Shown at once; the server saves it under the same id.
+      setMessages((previous) => [
+        ...previous.filter((m) => m.id !== request.id),
+        { id: request.id, role: "user", content },
+      ]);
       setRetry(request);
-      const result = await api<Answer>(`/ai/conversations/${id}/messages`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          request_id: request.id,
-          content: request.content,
-        }),
-      });
-      await open(id);
+      const result = await streamApi<Answer>(
+        `/ai/conversations/${id}/messages/stream`,
+        { headers, body: JSON.stringify({ request_id: request.id, content }) },
+        setPartial,
+      );
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `answer-${request.id}`,
+          role: "assistant",
+          content: result.answer,
+        },
+      ]);
       setApproval(result.approval);
       setOutcome(result.outcome);
       setEvidence(result.evidence || []);
-      setInput("");
       setRetry(null);
     } catch (e) {
+      setMessages((previous) => previous.filter((m) => m.id !== request.id));
+      setInput(content);
       setError((e as Error).message);
     } finally {
+      setPartial("");
       setBusy(false);
     }
   }
@@ -311,6 +321,14 @@ export function ChatWorkspace({
               {m.content}
             </div>
           ))}
+          {partial && (
+            <div className="mr-auto max-w-[95%] rounded-xl bg-[#f5f7f1] p-4 text-sm leading-relaxed whitespace-pre-wrap">
+              <p className="mb-2 text-[10px] font-semibold tracking-wider uppercase text-[#849276]">
+                Household assistant
+              </p>
+              {partial}
+            </div>
+          )}
         </div>
         {evidence.length > 0 && (
           <details className="my-5 rounded-lg border border-[#e1e7d7] p-4 text-xs">
@@ -410,7 +428,7 @@ export function ChatWorkspace({
                 : outcome.message || `Review status: ${outcome.status}`}
           </p>
         )}
-        {busy && (
+        {busy && !partial && (
           <p role="status" className="muted my-5">
             Looking up your household and preparing a response…
           </p>
