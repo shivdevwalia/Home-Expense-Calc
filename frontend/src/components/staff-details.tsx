@@ -85,13 +85,23 @@ export function StaffDetails({
   async function write(endpoint: string, method: string, body?: unknown) {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       await api(endpoint, {
         method,
         headers: { "x-csrf-token": csrf },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      await Promise.all([onSaved(), reloadAdvances()]);
+      // The change is saved. A failed refresh must not look like a failed save, or saving
+      // again would record it twice.
+      try {
+        await Promise.all([onSaved(), reloadAdvances()]);
+      } catch {
+        setNotice(
+          "Your change was saved. Reload to refresh the latest records before editing again.",
+        );
+        return;
+      }
       setNotice("Saved successfully");
     } catch (e) {
       setError((e as Error).message);
@@ -140,6 +150,7 @@ export function StaffDetails({
   const salaryChart = useMemo(
     () => (
       <SpendingChart
+        label="Monthly base salary"
         points={Array.from({ length: 12 }, (_, i) => {
           const period = year + "-" + String(i + 1).padStart(2, "0") + "-01";
           return {
@@ -154,10 +165,10 @@ export function StaffDetails({
   return (
     <>
       <button className="muted mb-6 underline" onClick={onBack}>
-        ← Back to overview
+        ← Back to household help
       </button>
       <div className="mb-6">
-        <h1>{person.name}</h1>
+        <h2 className="text-2xl">{person.name}</h2>
         <p className="muted mt-2">
           {person.role} · {monthLabel(person.period)}
         </p>
@@ -175,21 +186,27 @@ export function StaffDetails({
           {notice}
         </p>
       )}
-      <div className="mb-6 grid gap-4 md:grid-cols-3">
-        {[
-          ["Total salary", rupees(person.salary)],
-          ["This month salary", rupees(person.calculation.remaining)],
-          [
-            "Total absences",
-            `${person.calculation.absences} days · ${person.calculation.deductible_absences} deductible`,
-          ],
-        ].map(([label, value]) => (
-          <section className="card" key={label}>
-            <p className="muted">{label}</p>
-            <strong className="mt-4 block text-2xl">{value}</strong>
-          </section>
-        ))}
-      </div>
+      <section className="card mb-5">
+        <div className="salary">
+          {[
+            ["Base salary", person.salary],
+            ["Absence deductions", person.calculation.deduction],
+            ["All advances", person.calculation.advances],
+            ["Remaining salary", person.calculation.remaining],
+          ].map(([label, value]) => (
+            <div key={label}>
+              <p>{label}</p>
+              <strong>{rupees(value)}</strong>
+            </div>
+          ))}
+        </div>
+        <p className="muted mt-4">
+          {person.calculation.absences} absent ·{" "}
+          {person.calculation.deductible_absences} deductible. Advances from all
+          dates reduce remaining salary, rounded to the nearest rupee with a
+          minimum of ₹0.
+        </p>
+      </section>
       <div className="grid gap-6 xl:grid-cols-2">
         <section className="card">
           <h2>Attendance calendar</h2>

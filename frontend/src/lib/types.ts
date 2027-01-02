@@ -68,7 +68,8 @@ export type Advance = {
 const rupeeFormat = new Intl.NumberFormat("en-IN", {
   style: "currency",
   currency: "INR",
-  maximumFractionDigits: 0,
+  // Paise are shown unless they are zero: people approve and pay these exact amounts.
+  trailingZeroDisplay: "stripIfInteger",
 });
 // Parsed and formatted in UTC so a device changing timezone can't shift the month.
 const monthFormat = new Intl.DateTimeFormat("en-IN", {

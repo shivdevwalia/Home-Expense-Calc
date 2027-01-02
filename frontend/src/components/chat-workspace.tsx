@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, MessageCircle, Plus, Send, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AttendanceApproval } from "@/components/attendance-approval";
@@ -61,6 +61,7 @@ export function ChatWorkspace({
     [approval, setApproval] = useState<Approval | null>(null),
     [input, setInput] = useState(""),
     [busy, setBusy] = useState(false),
+    [loading, setLoading] = useState(false),
     [partial, setPartial] = useState(""),
     [error, setError] = useState(""),
     [outcome, setOutcome] = useState<Outcome | null>(null),
@@ -68,19 +69,41 @@ export function ChatWorkspace({
     [evidence, setEvidence] = useState<Evidence[]>([]),
     [retry, setRetry] = useState<{ id: string; content: string } | null>(null);
   const headers = { "x-csrf-token": csrf };
-  async function open(id: string) {
+  // Only the history requested last may be shown, whatever order the replies arrive in.
+  const requested = useRef(0);
+  async function loadHistory(id: string) {
+    const ticket = ++requested.current;
+    setLoading(true);
+    try {
+      const h = await api<{
+        messages: Message[];
+        approval: Approval | null;
+        older_cursor?: string | null;
+      }>(`/ai/conversations/${id}`);
+      if (ticket !== requested.current) return;
+      setMessages(h.messages);
+      setApproval(h.approval);
+      setOlderCursor(h.older_cursor || null);
+      setEvidence([]);
+    } catch (e) {
+      if (ticket === requested.current) throw e;
+    } finally {
+      if (ticket === requested.current) setLoading(false);
+    }
+  }
+  // An approval card must never outlive the conversation it belongs to.
+  function show(id: string) {
     setConversation(id);
-    setError("");
-    setOutcome(null);
-    const h = await api<{
-      messages: Message[];
-      approval: Approval | null;
-      older_cursor?: string | null;
-    }>(`/ai/conversations/${id}`);
-    setMessages(h.messages);
-    setApproval(h.approval);
-    setOlderCursor(h.older_cursor || null);
+    setMessages([]);
+    setApproval(null);
+    setOlderCursor(null);
     setEvidence([]);
+    setOutcome(null);
+    setError("");
+  }
+  async function open(id: string) {
+    show(id);
+    await loadHistory(id);
   }
   useEffect(() => {
     Promise.all([
@@ -90,7 +113,8 @@ export function ChatWorkspace({
       .then(([s, rows]) => {
         setConfigured(s.configured);
         setConversations(rows);
-        if (rows.length) return open(rows[0].id);
+        // Unless a conversation was started before this list arrived.
+        if (rows.length && !requested.current) return open(rows[0].id);
       })
       .catch((e) => setError(e.message));
   }, []);
@@ -100,18 +124,15 @@ export function ChatWorkspace({
       headers,
     });
     setConversations((previous) => [item, ...previous]);
-    setConversation(item.id);
-    setMessages([]);
-    setApproval(null);
-    setOutcome(null);
+    requested.current++;
+    setLoading(false);
+    show(item.id);
     setRetry(null);
-    setOlderCursor(null);
-    setEvidence([]);
     return item.id;
   }
   async function send(e: FormEvent) {
     e.preventDefault();
-    if (!input.trim() || busy || approval) return;
+    if (!input.trim() || busy || loading || approval) return;
     const content = input,
       request =
         retry?.content === content
@@ -169,11 +190,11 @@ export function ChatWorkspace({
           body: JSON.stringify({ digest: approval.digest, approved }),
         },
       );
-      await open(conversation);
+      // Decided: say so even if the refresh below fails.
       setApproval(result.approval || null);
       setOutcome(result.outcome || null);
+      await Promise.all([loadHistory(conversation), onChanged()]);
       setEvidence(result.evidence || []);
-      await onChanged();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -189,7 +210,7 @@ export function ChatWorkspace({
         `/ai/conversations/${conversation}/resume`,
         { method: "POST", headers },
       );
-      await open(conversation);
+      await loadHistory(conversation);
       setApproval(result.approval);
       setOutcome(result.outcome);
       setEvidence(result.evidence || []);
@@ -217,7 +238,7 @@ export function ChatWorkspace({
   }
   return (
     <div className="grid min-w-0 gap-5 xl:grid-cols-[230px_minmax(0,1fr)]">
-      <aside className="card">
+      <aside className="card max-xl:order-last">
         <Button
           variant="outline"
           className="w-full"
@@ -251,7 +272,7 @@ export function ChatWorkspace({
           <div>
             <h2>Your household assistant</h2>
             <p className="muted text-xs">
-              Real records. Clear answers. You approve every financial change.
+              Review each proposed change before it’s saved.
             </p>
           </div>
         </div>
@@ -285,7 +306,12 @@ export function ChatWorkspace({
               Load older messages
             </Button>
           )}
-          {!messages.length && !busy && (
+          {loading && !messages.length && (
+            <p role="status" className="muted">
+              Opening conversation…
+            </p>
+          )}
+          {!messages.length && !busy && !loading && (
             <div className="py-12 text-center">
               <h2>A little clarity, just ask.</h2>
               <p className="muted mx-auto mt-3 max-w-md">
@@ -441,6 +467,16 @@ export function ChatWorkspace({
             Ask about your household
             <textarea
               className="min-h-24 w-full rounded-lg border border-[#dce3d3] bg-white p-3 font-[inherit]"
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               required
@@ -451,7 +487,11 @@ export function ChatWorkspace({
           </label>
           <Button
             disabled={
-              busy || Boolean(approval) || configured === false || !input.trim()
+              busy ||
+              loading ||
+              Boolean(approval) ||
+              configured === false ||
+              !input.trim()
             }
             aria-label="Send message"
           >

@@ -12,10 +12,8 @@ test("signup, utility replacement, staff attendance/advance, payment and respons
     .getByRole("button", { name: "Create account", exact: true })
     .click();
   await expect(page).toHaveURL(/dashboard/);
-  await expect(
-    page.getByRole("heading", { name: "A clearer picture of home." }),
-  ).toBeVisible();
-  await page.getByRole("link", { name: "Manage Expenses" }).click();
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page.getByRole("link", { name: "Expenses" }).click();
   await page
     .getByRole("combobox", { name: "Category", exact: true })
     .selectOption({ label: "Utilities" });
@@ -68,18 +66,15 @@ test("signup, utility replacement, staff attendance/advance, payment and respons
   await page.getByLabel("Note (optional)").fill("QA travel");
   await page.getByRole("button", { name: "Save advance" }).click();
   await expect(page.getByText("QA travel", { exact: false })).toBeVisible();
-  await page.getByRole("link", { name: "Reports", exact: true }).click();
-  await page.getByRole("button", { name: "Electricity", exact: false }).click();
-  await page.getByRole("button", { name: "Mark as paid", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Electricity", exact: false }),
-  ).toHaveCount(0);
+  await page.getByRole("link", { name: "Payments", exact: true }).click();
+  const bill = page.locator(".payment-row").filter({ hasText: "Electricity" });
+  await bill.getByRole("button", { name: "Mark as paid" }).click();
+  await bill.getByRole("button", { name: "Confirm payment" }).click();
+  await expect(bill).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Open navigation" }).click();
-  await page.getByRole("link", { name: "Dashboard", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "A clearer picture of home." }),
-  ).toBeVisible();
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),

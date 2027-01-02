@@ -52,42 +52,41 @@ export function AuthForm({
   }
   return (
     <main className="grid min-h-screen lg:grid-cols-2">
-      <section className="hidden flex-col justify-center bg-[#e6edd7] p-20 lg:flex">
-        <p className="eyebrow">A little clarity. A happier home.</p>
-        <h1 className="mt-5 max-w-lg text-6xl leading-tight">
-          Make room for
+      <section className="welcome hidden lg:flex">
+        <h2>
+          Household finances,
           <br />
-          what matters.
-        </h1>
-        <p className="muted mt-8 max-w-sm">
-          Your household expenses, help, and payments. Together in one
-          thoughtful space.
+          in one place.
+        </h2>
+        <p>
+          Track monthly spending, manage staff salaries and see which bills
+          still need paying.
         </p>
       </section>
-      <section className="mx-auto flex w-full max-w-lg flex-col justify-center px-8 py-16">
-        <Link href="/" className="mb-14 flex items-center gap-3">
-          <span className="rounded-xl bg-[#294335] p-3 text-white">
-            <House size={24} />
+      <section className="mx-auto flex w-full max-w-lg flex-col justify-center px-7 py-12 sm:px-12">
+        <Link href="/" className="brand mb-14">
+          <span>
+            <House size={23} />
           </span>
-          <strong>
-            Home Expense
-            <br />
-            <span className="eyebrow">Calculator</span>
-          </strong>
+          Home Expense
         </Link>
         <h1>
           {reset
             ? "Choose a new password."
             : signup
-              ? "A fresh start for your home."
+              ? "Create your account"
               : forgot
-                ? "Let’s get you back in."
-                : "Welcome home."}
+                ? "Reset your password"
+                : "Welcome back"}
         </h1>
         <p className="muted mt-3">
           {forgot
             ? "Enter your account email for a recovery link."
-            : "Your private household workspace."}
+            : signup
+              ? "Use a password with at least 8 characters."
+              : reset
+                ? "Use at least 8 characters."
+                : "Sign in to your household account."}
         </p>
         <form onSubmit={submit} className="mt-8 grid gap-5">
           {!reset && (
@@ -117,7 +116,7 @@ export function AuthForm({
               />
             </label>
           )}
-          <p role="status" aria-live="polite" className="muted">
+          <p role="status" aria-live="polite" className="muted empty:hidden">
             {message}
           </p>
           <Button disabled={busy}>
@@ -133,7 +132,7 @@ export function AuthForm({
             <ArrowRight size={16} />
           </Button>
         </form>
-        <div className="muted mt-6 grid gap-3">
+        <div className="muted mt-6 flex flex-wrap justify-between gap-3">
           {mode === "login" ? (
             <>
               <Link href="/signup" className="underline">

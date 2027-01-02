@@ -1,9 +1,18 @@
 "use client";
 import { ChatWorkspace } from "@/components/chat-workspace";
-import { useState, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Menu, Plus, X } from "lucide-react";
+import {
+  CalendarDays,
+  Plus,
+  X,
+  ArrowUpRight,
+  ReceiptText,
+  ChevronRight,
+  UserPlus,
+  CheckCircle2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import {
@@ -15,11 +24,12 @@ import {
 } from "@/lib/types";
 import {
   CategoryChart,
+  CategoryIcon,
   SpendingChart,
   AbsenceChart,
 } from "@/components/charts";
 import { StaffDetails } from "@/components/staff-details";
-import { navigation, useWorkspace } from "@/components/workspace-shell";
+import { useWorkspace } from "@/components/workspace-shell";
 
 export function Workspace() {
   const router = useRouter(),
@@ -35,7 +45,7 @@ export function Workspace() {
     years,
     load,
     shellError,
-    toggleMenu,
+
     person,
     setPerson,
     year,
@@ -45,11 +55,16 @@ export function Workspace() {
   const [error, setError] = useState(""),
     [feedback, setFeedback] = useState(""),
     [busy, setBusy] = useState(false),
-    [cat, setCat] = useState(""),
+    [cat, setCat] = useState(() =>
+      section === "expenses" && location.hash === "#team"
+        ? catalog.find((c) => c.name === "Household Help")?.id || ""
+        : "",
+    ),
     [sub, setSub] = useState(""),
     [staffId, setStaffId] = useState(""),
     [name, setName] = useState(""),
     [amount, setAmount] = useState(""),
+    [original, setOriginal] = useState(""),
     [version, setVersion] = useState<number>(),
     [expanded, setExpanded] = useState("");
   const [report, setReport] = useState<Report | null>(null),
@@ -64,6 +79,7 @@ export function Workspace() {
       months: Record<string, string | number>[];
     } | null>(null);
   async function mutate(endpoint: string, method: string, body?: unknown) {
+    setFeedback("");
     setBusy(true);
     setError("");
     try {
@@ -116,6 +132,7 @@ export function Workspace() {
     version: number;
   }) {
     setAmount(record?.amount || record?.salary || "");
+    setOriginal(record?.amount || record?.salary || "");
     setVersion(record?.version);
   }
   function changeSub(id: string) {
@@ -123,6 +140,15 @@ export function Workspace() {
     setStaffId("");
     setName("");
     prefill(expenses.find((e) => e.subcategory_id === id));
+  }
+  function focusAmount() {
+    requestAnimationFrame(() => {
+      const input = document.getElementById(
+        "entry-amount",
+      ) as HTMLInputElement | null;
+      input?.focus();
+      input?.select();
+    });
   }
   async function saveExpense(e: FormEvent) {
     e.preventDefault();
@@ -143,24 +169,45 @@ export function Workspace() {
         await mutate(`/expenses/${sub}`, "PUT", { amount, version });
       }
       setCat("");
+      prefill();
       setSub("");
       setAmount("");
       setName("");
       setStaffId("");
     } catch {}
   }
-  const title =
-    section === "expenses"
-      ? "Keep your month in order."
-      : section === "overview"
-        ? "A little help. A lot of care."
-        : section === "reports"
-          ? "Everything, accounted for."
-          : section === "chat"
-            ? "A little help with the details."
-            : "A clearer picture of home.";
+  const title = (
+    {
+      dashboard: "Overview",
+      expenses: "Expenses",
+      overview: "Household help",
+      reports: "Reports",
+      chat: "Assistant",
+      payments: "Payments",
+    } as Record<string, string>
+  )[section];
+  const payroll = (getAmount: (person: Person) => string) =>
+    (
+      people.reduce(
+        (sum, p) => sum + Math.round(Number(getAmount(p)) * 100),
+        0,
+      ) / 100
+    ).toFixed(2);
+  const isNew =
+    !people.length &&
+    !expenses.length &&
+    !dashboard.trend.some((point) => Number(point.amount) > 0);
+  const previous = dashboard.trend.at(-2);
+  const delta = Number(dashboard.total) - Number(previous?.amount);
+  const [confirmPayment, setConfirmPayment] = useState("");
+  useEffect(() => {
+    if (detail)
+      document
+        .getElementById("category-detail")
+        ?.scrollIntoView?.({ block: "nearest" });
+  }, [detail]);
   const detailView = detail && (
-    <section className="card mt-6">
+    <section id="category-detail" className="card mt-6">
       <div className="mb-4 flex items-center justify-between">
         <div>
           <h2>{detail.name}</h2>
@@ -205,39 +252,34 @@ export function Workspace() {
   );
   return (
     <div className="min-h-screen">
-      <main className="px-5 pb-8 lg:ml-60 lg:px-10">
-        <header className="flex h-20 items-center justify-between border-b border-[#e3e7dc]">
-          <button
-            className="lg:hidden"
-            aria-label="Open navigation"
-            onClick={toggleMenu}
-          >
-            <Menu />
-          </button>
-          <p className="muted hidden text-xs lg:block">
-            Workspace <span className="mx-3">/</span>
-            {navigation.find((n) => n.key === section)?.label}
-          </p>
-          <span className="muted text-xs">
-            <span className="mr-2 inline-block h-1.5 w-1.5 rounded-full bg-[#8fa971]" />
-            Private household · V3
-          </span>
-        </header>
-        <div className="my-8 flex flex-wrap items-center justify-between gap-4">
+      <main className="workspace lg:ml-60">
+        <header className="page-heading">
           <div>
-            <p className="eyebrow mb-2">Your home, thoughtfully organised</p>
-            <h1>{title}</h1>
-            <p className="muted mt-2">
-              {monthLabel(dashboard.period)} · {session.household.timezone}
+            <p className="period" title={session.household.timezone}>
+              <CalendarDays size={15} />
+              {monthLabel(dashboard.period)}
             </p>
+            <h1>{title}</h1>
           </div>
-          <Button asChild>
-            <Link href="/dashboard/expenses">
-              <Plus size={16} />
-              Add expense
-            </Link>
-          </Button>
-        </div>
+          {section === "overview" ? (
+            <Button asChild>
+              <Link href="/dashboard/expenses#team">
+                <UserPlus size={17} />
+                Add person
+              </Link>
+            </Button>
+          ) : (
+            section !== "expenses" &&
+            section !== "chat" && (
+              <Button asChild>
+                <Link href="/dashboard/expenses">
+                  <Plus size={18} />
+                  Add expense
+                </Link>
+              </Button>
+            )
+          )}
+        </header>
         {[shellError, error].filter(Boolean).map((message) => (
           <p
             key={message}
@@ -248,11 +290,19 @@ export function Workspace() {
           </p>
         ))}
         {feedback && (
-          <p role="status" className="muted mb-4">
+          <p
+            role="status"
+            className="mb-4 rounded-xl bg-emerald-100 p-3 text-sm text-emerald-900"
+          >
             {feedback}
           </p>
         )}
-        <div className={busy ? "pointer-events-none opacity-60" : ""}>
+        <div
+          className={
+            (section === "dashboard" ? "home-content " : "") +
+            (busy ? "pointer-events-none opacity-60" : "")
+          }
+        >
           {section === "dashboard" && (
             <>
               {dashboard.alerts.map((a) => (
@@ -271,61 +321,118 @@ export function Workspace() {
                   </button>
                 </div>
               ))}
-              <div className="grid gap-5 md:grid-cols-3">
-                <Stat
-                  label="Current month expense"
-                  amount={dashboard.total}
-                  primary
-                />
-                <Stat
-                  label="Total overdue payments"
-                  amount={dashboard.aging.total}
-                />
-                <Stat
-                  label="Monthly average expense"
-                  amount={dashboard.average}
-                  note="Last 3 months with records"
-                />
-              </div>
-              <div className="mt-6 grid gap-6 xl:grid-cols-[1.3fr_1fr]">
-                <section className="card">
-                  <h2>Your spending, over time</h2>
-                  <p className="muted mb-6">
-                    Last 6 months · base household costs
+              <div className="summary-grid">
+                <section className="hero">
+                  <h2>Monthly spending</h2>
+                  <strong>{rupees(dashboard.total)}</strong>
+                  <p>
+                    {previous && Number(previous.amount) > 0
+                      ? delta === 0
+                        ? "Same as last month"
+                        : rupees(Math.abs(delta).toFixed(2)) +
+                          (delta > 0 ? " more" : " less") +
+                          " than " +
+                          monthLabel(previous.period).split(" ")[0]
+                      : "Expenses and base salaries"}
                   </p>
-                  <SpendingChart points={dashboard.trend} />
                 </section>
-                <section className="card">
-                  <h2>Where it all goes</h2>
-                  <p className="muted mb-3">Select a category to explore</p>
-                  <CategoryChart
-                    items={dashboard.breakdown}
-                    total={dashboard.total}
-                    onSelect={(name) => selectCategory(name)}
-                  />
-                </section>
+                <Link href="/dashboard/payments" className="bills">
+                  <h2>
+                    <ReceiptText size={20} />
+                    Unpaid bills
+                    <ArrowUpRight className="ml-auto" size={20} />
+                  </h2>
+                  <strong>{rupees(dashboard.aging.total)}</strong>
+                  <p>
+                    {payments.length ? (
+                      <>
+                        {payments.length} pending · <u>Review payments</u>
+                      </>
+                    ) : (
+                      "All caught up"
+                    )}
+                  </p>
+                </Link>
               </div>
-              {detailView}
-              <section className="card mt-6">
-                <h2 className="mb-5">The people who help your home</h2>
-                <StaffTable
-                  people={people}
-                  onSelect={(p) => {
-                    router.push("/dashboard/overview");
-                    setPerson(p);
-                  }}
-                />
-              </section>
+              {isNew ? (
+                <section className="card mt-5">
+                  <h2>Set up your first month</h2>
+                  <p className="muted mt-2 mb-5">
+                    Start with a regular cost like rent or electricity. Your
+                    spending breakdown will appear here.
+                  </p>
+                  <div className="flex flex-wrap gap-3">
+                    <Button asChild>
+                      <Link href="/dashboard/expenses">
+                        <Plus size={17} />
+                        Enter a monthly cost
+                      </Link>
+                    </Button>
+                    <Button asChild variant="outline">
+                      <Link href="/dashboard/expenses#team">
+                        <UserPlus size={17} />
+                        Add household help
+                      </Link>
+                    </Button>
+                  </div>
+                </section>
+              ) : (
+                <>
+                  <div className="dashboard-grid">
+                    <section className="card trend">
+                      <div className="section-heading">
+                        <h2>Spending trend</h2>
+                        <Link href="/dashboard/reports">
+                          View reports <ArrowUpRight size={15} />
+                        </Link>
+                      </div>
+                      <p className="muted mb-5 mt-1">
+                        Last 6 months · 3-month average{" "}
+                        <strong title="Months with entries, including this month so far">
+                          {rupees(dashboard.average)}
+                        </strong>
+                      </p>
+                      <SpendingChart points={dashboard.trend} />
+                    </section>
+                    <section className="card categories">
+                      <h2>Spending by category</h2>
+                      <CategoryChart
+                        items={dashboard.breakdown}
+                        total={dashboard.total}
+                        onSelect={(name) => selectCategory(name)}
+                      />
+                    </section>
+                  </div>
+                  {detailView}
+                  <section className="card team-panel">
+                    <div className="section-heading mb-4">
+                      <h2>Household team</h2>
+                      <Link href="/dashboard/overview">
+                        Manage <ArrowUpRight size={15} />
+                      </Link>
+                    </div>
+                    <StaffTable
+                      people={people}
+                      onSelect={(p) => {
+                        router.push("/dashboard/overview");
+                        setPerson(p);
+                      }}
+                    />
+                  </section>
+                </>
+              )}
             </>
           )}
           {section === "expenses" && (
-            <div className="grid gap-6 xl:grid-cols-2">
+            <div className="ledger grid items-start gap-5 xl:grid-cols-[1fr_1.1fr]">
               <section className="card">
                 <h2>
                   {help ? "Manage household help" : "Add a monthly expense"}
                 </h2>
                 <p className="muted mt-2">
-                  One amount per subcategory, each month.
+                  {help
+                    ? "Choose a role to add someone or update a salary."
+                    : "Enter the full amount for this month."}
                 </p>
                 <form className="mt-6 grid gap-5" onSubmit={saveExpense}>
                   <div className="grid gap-4 sm:grid-cols-2">
@@ -335,6 +442,7 @@ export function Workspace() {
                         value={cat}
                         onChange={(e) => {
                           setCat(e.target.value);
+                          prefill();
                           setSub("");
                           setStaffId("");
                           setName("");
@@ -412,6 +520,7 @@ export function Workspace() {
                   <label>
                     {help ? "Monthly base salary" : "Amount"} (₹)
                     <input
+                      id="entry-amount"
                       type="number"
                       min="0"
                       max="1000000000"
@@ -421,6 +530,15 @@ export function Workspace() {
                       required
                     />
                   </label>
+                  {original && (
+                    <p className="rounded-xl bg-[#e7f3ed] p-3 text-sm">
+                      Replacing {rupees(original)}
+                      {amount && Number(amount) >= 0
+                        ? " with " + rupees(amount)
+                        : ""}
+                      . Existing bills keep their original amount.
+                    </p>
+                  )}
                   <Button disabled={busy || !sub}>
                     {help
                       ? staffId
@@ -431,13 +549,12 @@ export function Workspace() {
                         : "Add expense"}
                   </Button>
                   <p className="muted text-xs">
-                    Updates replace amounts. Existing payment obligations keep
-                    their original values. Months do not repeat automatically.
+                    Entries apply to {monthLabel(dashboard.period)} only.
                   </p>
                 </form>
               </section>
               <section className="card">
-                <h2 className="mb-4">This month, in detail</h2>
+                <h2 className="mb-4">Monthly ledger</h2>
                 {catalog.map((c) => {
                   const entries =
                     c.name === "Household Help"
@@ -452,11 +569,13 @@ export function Workspace() {
                       className="border-b border-[#e3e7dc] last:border-0"
                     >
                       <button
-                        className="flex w-full justify-between py-5 text-sm"
+                        aria-expanded={expanded === c.id}
+                        className="flex w-full items-center justify-between py-4 text-sm font-medium"
                         onClick={() =>
                           setExpanded(expanded === c.id ? "" : c.id)
                         }
                       >
+                        <CategoryIcon name={c.name} />
                         {c.name}
                         <strong className="ml-auto mr-3">
                           {rupees(
@@ -464,7 +583,10 @@ export function Workspace() {
                               ?.amount || "0",
                           )}
                         </strong>
-                        <span>{expanded === c.id ? "−" : "+"}</span>
+                        <ChevronRight
+                          size={16}
+                          className={expanded === c.id ? "rotate-90" : ""}
+                        />
                       </button>
                       {expanded === c.id && (
                         <div>
@@ -472,12 +594,31 @@ export function Workspace() {
                             ? people.map((p) => (
                                 <div
                                   key={p.id}
-                                  className="flex items-center justify-between gap-3 py-3 text-xs"
+                                  className="flex items-center justify-between flex-wrap gap-3 py-3 text-sm"
                                 >
                                   <span>
                                     {p.role} · {p.name}
                                   </span>
-                                  <strong>{rupees(p.salary)}</strong>
+                                  <strong className="ml-auto">
+                                    {rupees(p.salary)}
+                                  </strong>
+                                  <button
+                                    className="edit"
+                                    onClick={() => {
+                                      setCat(c.id);
+                                      setSub(
+                                        c.subcategories.find(
+                                          (r) => r.name === p.role,
+                                        )?.id || "",
+                                      );
+                                      setName("");
+                                      setStaffId(p.id);
+                                      prefill(p);
+                                      focusAmount();
+                                    }}
+                                  >
+                                    Edit
+                                  </button>
                                   <button
                                     className="text-red-700"
                                     onClick={() => {
@@ -505,10 +646,22 @@ export function Workspace() {
                                 .map((e) => (
                                   <div
                                     key={e.id}
-                                    className="flex items-center justify-between gap-3 py-3 text-xs"
+                                    className="flex items-center justify-between flex-wrap gap-3 py-3 text-sm"
                                   >
                                     <span>{e.subcategory}</span>
-                                    <strong>{rupees(e.amount)}</strong>
+                                    <strong className="ml-auto">
+                                      {rupees(e.amount)}
+                                    </strong>
+                                    <button
+                                      className="edit"
+                                      onClick={() => {
+                                        setCat(c.id);
+                                        changeSub(e.subcategory_id);
+                                        focusAmount();
+                                      }}
+                                    >
+                                      Edit
+                                    </button>
                                     <button
                                       className="text-red-700"
                                       onClick={() => {
@@ -536,7 +689,7 @@ export function Workspace() {
                 })}
                 {!expenses.length && !people.length && (
                   <p className="muted py-12 text-center">
-                    A fresh start for your month.
+                    No expenses yet for {monthLabel(dashboard.period)}.
                   </p>
                 )}
               </section>
@@ -552,6 +705,23 @@ export function Workspace() {
               />
             ) : (
               <>
+                {people.length > 0 && (
+                  <div className="stats mb-5">
+                    <Stat
+                      label="Base salaries"
+                      amount={payroll((p) => p.salary)}
+                    />
+                    <Stat
+                      label="Advances · all dates"
+                      amount={payroll((p) => p.calculation.advances)}
+                    />
+                    <Stat
+                      primary
+                      label="Remaining salaries"
+                      amount={payroll((p) => p.calculation.remaining)}
+                    />
+                  </div>
+                )}
                 <div className="card mb-6">
                   <h2>Your household team</h2>
                   <p className="muted mb-6">
@@ -566,77 +736,86 @@ export function Workspace() {
                 </p>
               </>
             ))}
-          {section === "reports" && (
+          {section === "payments" && (
             <>
-              <div className="grid gap-5 md:grid-cols-3">
+              <div className="stats">
                 <Stat
-                  label="Total overdue payments"
+                  label="Total unpaid"
                   amount={dashboard.aging.total}
                   primary
                 />
-                <Stat
-                  label="Overdue: 0–30 days"
-                  amount={dashboard.aging.recent}
-                />
-                <Stat
-                  label="Overdue: 30–60 days"
-                  amount={dashboard.aging.older}
-                />
+                <Stat label="0–29 days" amount={dashboard.aging.recent} />
+                <Stat label="30–59 days" amount={dashboard.aging.older} />
               </div>
               <section className="card mt-6">
-                <h2 className="mb-5">Payments to take care of</h2>
-                {Array.from(new Set(payments.map((p) => p.label))).map(
-                  (label) => (
-                    <div key={label} className="border-b border-[#e3e7dc]">
-                      <button
-                        className="flex w-full justify-between py-4 text-sm"
-                        onClick={() =>
-                          setExpanded(expanded === label ? "" : label)
-                        }
-                      >
-                        {label}
-                        <span>{expanded === label ? "−" : "+"}</span>
-                      </button>
-                      {expanded === label &&
-                        payments
-                          .filter((p) => p.label === label)
-                          .map((p) => (
-                            <div
-                              key={p.id}
-                              className="flex flex-wrap items-center gap-4 border-t border-[#eef0e8] py-4 text-xs"
-                            >
-                              <span>{monthLabel(p.period)}</span>
-                              <strong>{rupees(p.amount)}</strong>
-                              <Button
-                                className="ml-auto"
-                                variant="outline"
-                                disabled={busy}
-                                onClick={() =>
-                                  mutate(`/obligations/${p.id}/pay`, "POST", {
-                                    version: p.version,
-                                  }).catch(() => {})
-                                }
-                              >
-                                Mark as paid
-                              </Button>
-                            </div>
-                          ))}
+                <h2>Unpaid bills & salaries</h2>
+                <p className="muted mt-2 mb-4">
+                  Includes this month and older bills, even those over 59 days.
+                  Age starts on the first of the billing month. Recording a
+                  payment leaves spending unchanged.
+                </p>
+                {payments.map((p) => (
+                  <div key={p.id} className="payment-row">
+                    <div>
+                      <strong>{p.label}</strong>
+                      <p className="muted">{monthLabel(p.period)}</p>
                     </div>
-                  ),
-                )}
+                    <strong className="ml-auto">{rupees(p.amount)}</strong>
+                    {confirmPayment === p.id ? (
+                      <div className="basis-full rounded-xl bg-amber-50 p-4">
+                        <p className="mb-3">
+                          Mark {rupees(p.amount)} as paid for {p.label}? This
+                          records a payment and cannot be undone here.
+                        </p>
+                        <Button
+                          disabled={busy}
+                          onClick={() =>
+                            mutate(`/obligations/${p.id}/pay`, "POST", {
+                              version: p.version,
+                            })
+                              .then(() => setConfirmPayment(""))
+                              .catch(() => {})
+                          }
+                        >
+                          <CheckCircle2 size={16} />
+                          Confirm payment
+                        </Button>
+                        <Button
+                          variant="outline"
+                          className="ml-2"
+                          onClick={() => setConfirmPayment("")}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        onClick={() => setConfirmPayment(p.id)}
+                      >
+                        Mark as paid
+                      </Button>
+                    )}
+                  </div>
+                ))}
                 {!payments.length && (
                   <p className="muted py-10 text-center">
                     All caught up. No unpaid obligations.
                   </p>
                 )}
               </section>
-              <section className="card mt-6">
+            </>
+          )}
+          {section === "reports" && (
+            <>
+              <section className="card">
                 <div className="mb-6 flex justify-between gap-3">
                   <div>
                     <h2>Monthly expenses report</h2>
                     <p className="muted">Select a month to explore</p>
                   </div>
                   <select
+                    aria-label="Report year"
                     className="max-w-28"
                     value={year}
                     onChange={(e) => {
@@ -684,20 +863,12 @@ export function Workspace() {
                 </section>
               )}
               {detailView}
-              <p className="muted mt-5 text-xs">
-                Overdue includes this month's unpaid amounts. Paying an
-                obligation does not change spending.
-              </p>
             </>
           )}
           {section === "chat" && (
             <ChatWorkspace csrf={session.csrf} onChanged={load} />
           )}
         </div>
-        <footer className="muted mt-10 flex justify-between border-t border-[#e3e7dc] pt-5 text-xs">
-          <span>A little clarity for everyday living.</span>
-          <span>Home Expense Calculator</span>
-        </footer>
       </main>
     </div>
   );
@@ -705,21 +876,16 @@ export function Workspace() {
 function Stat({
   label,
   amount,
-  note,
   primary = false,
 }: {
   label: string;
   amount: string;
-  note?: string;
   primary?: boolean;
 }) {
   return (
-    <section className={`card ${primary ? "bg-[#e8efd8]!" : ""}`}>
-      <p className="muted text-xs">{label}</p>
-      <p className="my-4 text-3xl font-semibold tracking-tight">
-        {rupees(amount)}
-      </p>
-      <p className="muted text-xs">{note || "Your household, accounted for"}</p>
+    <section className={primary ? "card highlight" : "card"}>
+      <p>{label}</p>
+      <strong>{rupees(amount)}</strong>
     </section>
   );
 }
@@ -737,13 +903,13 @@ function StaffTable({
           Add household help to manage salaries, attendance and advances.
         </p>
         <Button asChild variant="outline">
-          <Link href="/dashboard/expenses">Add household help</Link>
+          <Link href="/dashboard/expenses#team">Add household help</Link>
         </Button>
       </div>
     );
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-left text-xs">
+      <table className="staff-table w-full text-left text-sm">
         <thead className="text-[#8b9780]">
           <tr>
             {[
@@ -775,15 +941,27 @@ function StaffTable({
               }}
             >
               <td className="whitespace-nowrap p-3">
+                <span className="avatar" aria-hidden>
+                  {p.name
+                    .split(" ")
+                    .slice(0, 2)
+                    .map((x) => x[0])
+                    .join("")}
+                </span>
                 <strong>{p.name}</strong>
                 <p className="muted text-xs">{p.role}</p>
               </td>
               <td className="p-3">{rupees(p.salary)}</td>
-              <td className="p-3">{p.calculation.absences} days</td>
+              <td className="p-3">
+                {p.calculation.absences}{" "}
+                {p.calculation.absences === 1 ? "day" : "days"}
+              </td>
               <td className="p-3">{p.calculation.deductible_absences}</td>
               <td className="p-3">{rupees(p.calculation.advances)}</td>
               <td className="p-3 font-semibold">
+                <span className="sr-only">Remaining</span>
                 {rupees(p.calculation.remaining)}
+                <ChevronRight className="ml-2 inline max-lg:hidden" size={16} />
               </td>
             </tr>
           ))}

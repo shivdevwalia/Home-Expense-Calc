@@ -28,9 +28,7 @@ test("seeded history, reports, profile dialog and unavailable-provider feedback"
   await page
     .getByRole("button", { name: "Close profile image dialog" })
     .click();
-  await page
-    .getByRole("link", { name: "Household Assistant", exact: true })
-    .click();
+  await page.getByRole("link", { name: "Assistant", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Your household assistant" }),
   ).toBeVisible();

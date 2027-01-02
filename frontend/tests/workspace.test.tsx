@@ -165,7 +165,7 @@ describe("switching sections", () => {
     replies["/dashboard"] = refresh.reply;
     go("/dashboard/expenses");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-      "Keep your month in order.",
+      "Expenses",
     );
     expect(screen.getByText("₹1,200")).toBeInTheDocument();
     await refresh.release();
@@ -317,5 +317,49 @@ describe("switching sections", () => {
     fireEvent.click(screen.getByRole("button", { name: "Update expense" }));
     await screen.findByText("Saved successfully");
     expect(put().version).toBe(2);
+  });
+});
+
+it("opens an existing monthly total directly from the ledger", async () => {
+  await open("/dashboard/expenses");
+  fireEvent.click(screen.getByRole("button", { name: /Utilities/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByLabelText("Subcategory")).toHaveValue("electricity");
+  expect(screen.getByLabelText("Amount (₹)")).toHaveValue(1200);
+  fireEvent.change(screen.getByLabelText("Amount (₹)"), {
+    target: { value: "1499.50" },
+  });
+  expect(
+    screen.getByText(/Replacing ₹1,200 with ₹1,499.50/),
+  ).toBeInTheDocument();
+});
+it("only records a bill payment after confirmation", async () => {
+  const path = "/obligations/bill/pay";
+  replies["/obligations"] = () => ({
+    body: [
+      {
+        id: "bill",
+        label: "Electricity",
+        amount: "1200",
+        period: "2026-11",
+        version: 4,
+      },
+    ],
+  });
+  replies["POST " + path] = () => ({ body: {} });
+  await open("/dashboard/payments");
+  fireEvent.click(screen.getByRole("button", { name: "Mark as paid" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(
+    requests.filter((r) => r.path === path && r.method === "POST").length,
+  ).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: "Mark as paid" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm payment" }));
+  await screen.findByText("Saved successfully");
+  expect(
+    requests.filter((r) => r.path === path && r.method === "POST").length,
+  ).toBe(1);
+  expect(JSON.parse(requests.find((r) => r.path === path)!.body!)).toEqual({
+    version: 4,
   });
 });
