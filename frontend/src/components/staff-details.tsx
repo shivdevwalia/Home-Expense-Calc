@@ -11,23 +11,30 @@ import {
 } from "@/lib/types";
 import { SpendingChart } from "@/components/charts";
 
-export function StaffDetails({
-  person,
-  csrf,
-  onBack,
-  onSaved,
-}: {
+import styles from "./staff-details.module.css";
+
+type StaffProps = {
   person: Person;
   csrf: string;
   onBack: () => void;
   onSaved: () => Promise<void>;
-}) {
+};
+
+export function StaffDetails(props: StaffProps) {
+  return (
+    <StaffLedger key={props.person.identity + props.person.period} {...props} />
+  );
+}
+
+function StaffLedger({ person, csrf, onBack, onSaved }: StaffProps) {
   const current = person.period.slice(0, 7),
     [month, setMonth] = useState(current),
     [saved, setSaved] = useState<Record<string, boolean>>({}),
     [selected, setSelected] = useState<Set<string>>(new Set()),
     [visited, setVisited] = useState<Set<string>>(new Set()),
     [deduct, setDeduct] = useState(false),
+    [recordsLoading, setRecordsLoading] = useState(true),
+    [recordsFailed, setRecordsFailed] = useState(false),
     [advances, setAdvances] = useState<Advance[]>([]),
     [history, setHistory] = useState<
       (ChartPoint & { salary: string; active: boolean })[]
@@ -40,20 +47,31 @@ export function StaffDetails({
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
-  async function loadAttendance(p: string, reset = false) {
-    try {
-      const records = await api<Record<string, boolean>>(
-        `/staff/${person.identity}/attendance?period=${p}`,
-      );
-      setSaved((old) => (reset ? records : { ...old, ...records }));
-      setSelected(
-        (old) => new Set([...(reset ? [] : old), ...Object.keys(records)]),
-      );
-      setVisited((old) => new Set([...(reset ? [] : old), p]));
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
+  const [attendanceError, setAttendanceError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const ready = visited.has(month);
+  useEffect(() => {
+    if (ready) return;
+    // Only the visible month can finish loading. Revisit a loaded month from
+    // local state so a previously deselected absence stays deselected.
+    let active = true;
+    api<Record<string, boolean>>(
+      `/staff/${person.identity}/attendance?period=${month}`,
+    )
+      .then((records) => {
+        if (!active) return;
+        setSaved((old) => ({ ...old, ...records }));
+        setSelected((old) => new Set([...old, ...Object.keys(records)]));
+        setVisited((old) => new Set([...old, month]));
+      })
+      .catch((e) => {
+        if (active) setAttendanceError(e.message || "Attendance unavailable.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [person.identity, month, ready, attempt]);
+
   async function reloadAdvances() {
     setAdvances(await api<Advance[]>(`/staff/${person.identity}/advances`));
   }
@@ -64,20 +82,23 @@ export function StaffDetails({
       api<(ChartPoint & { salary: string; active: boolean })[]>(
         `/staff/${person.identity}/history`,
       ),
-      api<Record<string, boolean>>(
-        `/staff/${person.identity}/attendance?period=${current}`,
-      ),
     ])
-      .then(([a, h, dates]) => {
+      .then(([a, h]) => {
         if (stopped) return;
         setAdvances(a);
         setHistory(h);
-        setYear(Math.max(...h.map((x) => Number(x.period.slice(0, 4)))));
-        setSaved(dates);
-        setSelected(new Set(Object.keys(dates)));
-        setVisited(new Set([current]));
+        if (h.length)
+          setYear(Math.max(...h.map((x) => Number(x.period.slice(0, 4)))));
       })
-      .catch((e) => setError(e.message));
+      .catch((e) => {
+        if (!stopped) {
+          setError(e.message);
+          setRecordsFailed(true);
+        }
+      })
+      .finally(() => {
+        if (!stopped) setRecordsLoading(false);
+      });
     return () => {
       stopped = true;
     };
@@ -111,6 +132,7 @@ export function StaffDetails({
     }
   }
   async function attendance() {
+    if (!ready || busy) return;
     try {
       await write(`/staff/${person.identity}/attendance`, "PUT", {
         saved,
@@ -163,8 +185,11 @@ export function StaffDetails({
     [year, history],
   );
   return (
-    <>
-      <button className="muted mb-6 underline" onClick={onBack}>
+    <div className={styles.ledger}>
+      <button
+        className="mb-3 text-sm font-medium text-[#10594d] underline underline-offset-4"
+        onClick={onBack}
+      >
         ← Back to household help
       </button>
       <div className="mb-6">
@@ -187,7 +212,7 @@ export function StaffDetails({
         </p>
       )}
       <section className="card mb-5">
-        <div className="salary">
+        <div className={styles.salary}>
           {[
             ["Base salary", person.salary],
             ["Absence deductions", person.calculation.deduction],
@@ -207,8 +232,8 @@ export function StaffDetails({
           minimum of ₹0.
         </p>
       </section>
-      <div className="grid gap-6 xl:grid-cols-2">
-        <section className="card">
+      <div className={styles.columns}>
+        <section className={`card ${styles.calendar}`}>
           <h2>Attendance calendar</h2>
           <p className="muted mt-2">
             Select absent days. Underlined days already deduct salary.
@@ -219,14 +244,43 @@ export function StaffDetails({
               aria-label="Attendance month"
               type="month"
               value={month}
+              disabled={busy}
               onChange={(e) => {
+                if (!e.target.value) return;
+                setAttendanceError("");
                 setMonth(e.target.value);
-                if (!visited.has(e.target.value))
-                  void loadAttendance(e.target.value);
               }}
             />
           </label>
-          <div className="grid grid-cols-7 gap-1 text-center text-xs">
+          {attendanceError ? (
+            <div role="alert" className="mb-3 text-sm text-red-800">
+              <p>{attendanceError}</p>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setAttendanceError("");
+                  setAttempt((n) => n + 1);
+                }}
+              >
+                Retry attendance
+              </Button>
+            </div>
+          ) : !ready ? (
+            <p role="status" className="muted">
+              Loading attendance…
+            </p>
+          ) : (
+            <p className="muted">
+              {
+                [...selected].filter((day) => day.startsWith(month + "-"))
+                  .length
+              }{" "}
+              absent this month
+              {visited.size > 1 &&
+                ` · ${selected.size} across ${visited.size} months`}
+            </p>
+          )}
+          <div className={styles.days}>
             {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
               <span key={d} className="muted py-2 text-xs">
                 {d}
@@ -242,7 +296,8 @@ export function StaffDetails({
                   key={day}
                   aria-label={day}
                   aria-pressed={selected.has(day)}
-                  className={`rounded-lg py-3 ${selected.has(day) ? "bg-[#e1ebcf]" : "hover:bg-[#f3f6ec]"} ${saved[day] ? "underline decoration-[#a68b51] decoration-2 underline-offset-4" : ""}`}
+                  disabled={!ready || busy}
+                  className={saved[day] ? styles.deducted : undefined}
                   onClick={() =>
                     setSelected((old) => {
                       const copy = new Set(old);
@@ -257,34 +312,40 @@ export function StaffDetails({
               );
             })}
           </div>
-          <label className="mt-5 flex items-center gap-3">
+          <label className="mt-4 flex min-h-11 items-center gap-3">
             <input
-              className="w-auto"
+              className="size-5 shrink-0"
+              disabled={!ready || busy}
               type="checkbox"
               checked={deduct}
               onChange={(e) => setDeduct(e.target.checked)}
             />
             Deduct salary for newly added absences
           </label>
-          <div className="mt-5 flex gap-3">
+          <div className="mt-5 flex flex-wrap gap-3">
             <Button
               variant="outline"
               disabled={busy}
               onClick={() => {
                 setMonth(current);
                 setDeduct(false);
-                void loadAttendance(current, true);
+                setAttendanceError("");
+                setSelected(new Set());
+                setSaved({});
+                setVisited(new Set());
+                setAttempt((n) => n + 1);
               }}
             >
               Cancel
             </Button>
-            <Button disabled={busy} onClick={attendance}>
+            <Button disabled={!ready || busy} onClick={attendance}>
               Confirm attendance
             </Button>
           </div>
           <p className="muted mt-4 text-xs">
-            Unchanged saved days retain their deduction flags. Current salary
-            counts remain based on {monthLabel(person.period)}.
+            Confirm saves all months you edited. Existing deductions stay the
+            same for dates you keep. Salary above is for{" "}
+            {monthLabel(person.period)}.
           </p>
         </section>
         <section className="card">
@@ -297,7 +358,7 @@ export function StaffDetails({
             </div>
             <Button
               variant="outline"
-              disabled={form}
+              disabled={form || busy || recordsLoading}
               onClick={() => {
                 setForm(true);
                 setEdit(null);
@@ -321,6 +382,7 @@ export function StaffDetails({
                   min="0.01"
                   step="0.01"
                   max="1000000000"
+                  disabled={busy}
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                   required
@@ -330,14 +392,16 @@ export function StaffDetails({
                 Note (optional)
                 <input
                   maxLength={300}
+                  disabled={busy}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                 />
               </label>
-              <div className="flex gap-3">
+              <div className="flex flex-wrap gap-3">
                 <Button disabled={busy}>Save advance</Button>
                 <Button
                   type="button"
+                  disabled={busy}
                   variant="outline"
                   onClick={() => {
                     setForm(false);
@@ -353,7 +417,7 @@ export function StaffDetails({
             {advances.map((a) => (
               <div
                 key={a.id}
-                className="flex flex-wrap items-center gap-3 border-b border-[#e3e7dc] py-4 text-xs"
+                className="flex flex-wrap items-center gap-3 border-b border-[#e3e7dc] py-2 text-sm"
               >
                 <div className="mr-auto">
                   <strong>{rupees(a.amount)}</strong>
@@ -362,6 +426,7 @@ export function StaffDetails({
                   </p>
                 </div>
                 <button
+                  disabled={form || busy}
                   className="underline"
                   onClick={() => {
                     setEdit(a);
@@ -373,6 +438,7 @@ export function StaffDetails({
                   Edit
                 </button>
                 <button
+                  disabled={form || busy}
                   className="text-red-700"
                   onClick={() => {
                     if (
@@ -390,8 +456,14 @@ export function StaffDetails({
                 </button>
               </div>
             ))}
-            {!advances.length && (
-              <p className="muted py-12 text-center">No advances given.</p>
+            {recordsLoading ? (
+              <p className="muted py-6">Loading advances…</p>
+            ) : recordsFailed && !advances.length ? (
+              <p className="muted py-6">Reload to see advances.</p>
+            ) : (
+              !advances.length && (
+                <p className="muted py-12 text-center">No advances given.</p>
+              )
             )}
           </div>
           <p className="muted mt-5 text-xs">
@@ -421,12 +493,16 @@ export function StaffDetails({
             </select>
           )}
         </div>
-        {year ? (
+        {recordsLoading ? (
+          <p className="muted">Loading salary history…</p>
+        ) : recordsFailed ? (
+          <p className="muted">Reload to see salary history.</p>
+        ) : year ? (
           salaryChart
         ) : (
           <p className="muted">No salary history recorded.</p>
         )}
       </section>
-    </>
+    </div>
   );
 }

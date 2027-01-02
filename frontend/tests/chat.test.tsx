@@ -261,3 +261,48 @@ it("reports an approved change as done even when reloading the chat fails", asyn
   expect(card()).toBeNull();
   expect(changed).toHaveBeenCalledTimes(1);
 });
+
+it("isolates drafts and failed request IDs when switching conversations", async () => {
+  const replies = twoChats();
+  const empty = { messages: [], approval: null };
+  await waitFor(() => expect(replies.a).toBeDefined());
+  replies.a.resolve(empty);
+  vi.mocked(streamApi).mockRejectedValue(new Error("Offline"));
+  const box = await ask("What is due?");
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Chat 1" }));
+  expect(box).toHaveValue("");
+  expect(box).toBeDisabled();
+  replies.b.resolve(empty);
+  await ask("What is due?");
+  await screen.findByRole("alert");
+  fireEvent.change(box, { target: { value: "A different draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Chat 2" }));
+  expect(box).toHaveValue("What is due?");
+  replies.a.resolve(empty);
+  await ask("What is due?");
+  await screen.findByRole("alert");
+  const ids = vi
+    .mocked(streamApi)
+    .mock.calls.map(([, init]) => JSON.parse(init.body as string).request_id);
+  expect(ids[0]).toBe(ids[2]);
+  expect(ids[0]).not.toBe(ids[1]);
+  fireEvent.click(screen.getByRole("button", { name: "Chat 1" }));
+  expect(box).toHaveValue("A different draft");
+});
+
+it("keeps sending disabled until a failed history load is retried and checked for approval", async () => {
+  const replies = twoChats();
+  await waitFor(() => expect(replies.a).toBeDefined());
+  replies.a.reject(new Error("Unavailable"));
+  const retry = await screen.findByRole("button", {
+    name: "Retry conversation",
+  });
+  const box = screen.getByLabelText("Ask about your household");
+  expect(box).toBeDisabled();
+  fireEvent.click(retry);
+  replies.a.resolve({ messages: [], approval: proposal });
+  await waitFor(() => expect(card()).not.toBeNull());
+  expect(box).toBeDisabled();
+  expect(vi.mocked(streamApi)).not.toHaveBeenCalled();
+});

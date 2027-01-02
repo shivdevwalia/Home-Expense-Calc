@@ -1,0 +1,157 @@
+.page {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 100svh;
+  background: #fafbf8;
+}
+
+.scene {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 40px;
+  padding: clamp(32px, 6vh, 72px) 4vw 0;
+  color: white;
+  background: #104b42;
+}
+
+.scene::after {
+  content: "";
+  margin: 0 -4vw;
+  height: min(27.5vw, 44vh);
+  background: url(/household.svg) right bottom / contain no-repeat;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  outline-color: white;
+}
+
+.brand svg {
+  color: #ffc36c;
+}
+
+.scene h2 {
+  font-size: clamp(38px, 4.35vw, 84px);
+  line-height: 1.07;
+  letter-spacing: -0.055em;
+}
+
+.scene p {
+  margin-top: 22px;
+  max-width: 38ch;
+  color: #dbefe8;
+  font-size: 17px;
+}
+
+.form {
+  place-self: center;
+  width: min(100% - 48px, 400px);
+  padding: 40px 0;
+}
+
+.intro {
+  margin: 10px 0 28px;
+  color: #506561;
+}
+
+.form input {
+  font-size: 16px;
+  border-color: #889e98;
+}
+
+.form a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: #10594d;
+  font-size: 14px;
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.form button {
+  min-height: 50px;
+  font-size: 16px;
+}
+
+@media (max-width: 920px) {
+  .page {
+    grid-template-columns: 100%;
+    grid-template-rows: auto 1fr;
+  }
+  .scene {
+    position: relative;
+    justify-content: center;
+    padding: 0 6vw;
+    height: clamp(96px, 22svh, 280px);
+  }
+  .scene::after {
+    position: absolute;
+    inset: 0 0 0 48%;
+    margin: 0;
+    height: auto;
+  }
+  .scene div {
+    display: none;
+  }
+  .brand {
+    font-size: clamp(16px, 4vw, 24px);
+    gap: 6px;
+  }
+  .form {
+    align-self: start;
+    padding-block: clamp(28px, 7svh, 88px) 24px;
+  }
+}
+
+@media (max-height: 720px) and (max-width: 920px) {
+  .scene {
+    height: 96px;
+  }
+  .form {
+    padding-top: 24px;
+  }
+  .intro {
+    margin: 6px 0 16px;
+  }
+  .form form {
+    gap: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page :is(a, button),
+  .profile,
+  .dialog button {
+    transition: none;
+  }
+}
+
+.profile,
+.dialog button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.dialog {
+  width: min(100% - 32px, 440px);
+}
+
+.dialog input {
+  border-color: #889e98;
+}
+.dialog input::file-selector-button {
+  color: #10594d;
+  margin-right: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
