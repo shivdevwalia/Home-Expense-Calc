@@ -7,33 +7,68 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
-  PieChart,
-  Pie,
   Cell,
   LineChart,
   Line,
   Legend,
 } from "recharts";
 import { type ChartPoint, type Slice, rupees, monthLabel } from "@/lib/types";
-const colors = ["#9bb87c", "#b4acd5", "#e3bd98", "#83b4bf", "#d6a9b2"];
+import {
+  Users,
+  Car,
+  House,
+  ShoppingBasket,
+  Zap,
+  Shapes,
+  ChevronRight,
+} from "lucide-react";
+const colors = [
+  "#187663",
+  "#e48a50",
+  "#8175bf",
+  "#4f92bc",
+  "#d0a133",
+  "#b76379",
+];
+
+const categories: Record<string, [typeof Users, string]> = {
+  "Household Help": [Users, colors[0]],
+  "Home & Living": [House, colors[1]],
+  "Food & Groceries": [ShoppingBasket, colors[2]],
+  Utilities: [Zap, colors[3]],
+  Transport: [Car, colors[4]],
+};
+export function CategoryIcon({ name }: { name: string }) {
+  const [Icon, color] = categories[name] ?? [Shapes, colors[5]];
+  return (
+    <span
+      className="ledger-icon"
+      style={{ backgroundColor: color + "1c", color }}
+    >
+      <Icon size={19} />
+    </span>
+  );
+}
 export function SpendingChart({
   points,
+  label = "Monthly household expenses",
   onSelect,
 }: {
   points: ChartPoint[];
+  label?: string;
   onSelect?: (p: string) => void;
 }) {
   return (
-    <div
-      className="h-64 w-full"
-      role="img"
-      aria-label="Monthly household expenses"
-    >
-      <ResponsiveContainer width="100%" height="100%">
+    <div className="w-full" role="group" aria-label={label}>
+      <ResponsiveContainer width="100%" height={216}>
         <BarChart
           data={points.map((x) => ({ ...x, amount: Number(x.amount) }))}
         >
-          <CartesianGrid vertical={false} stroke="#edf0e7" />
+          <CartesianGrid
+            vertical={false}
+            stroke="#e4eae7"
+            strokeDasharray="4 4"
+          />
           <XAxis
             dataKey="period"
             tickFormatter={(p) => monthLabel(p).split(" ")[0]}
@@ -42,9 +77,11 @@ export function SpendingChart({
             tickLine={false}
           />
           <YAxis
-            width={52}
+            width={42}
             tick={{ fontSize: 10 }}
-            tickFormatter={(v) => `${Number(v) / 1000}k`}
+            tickFormatter={(v) =>
+              Number(v) >= 1000 ? Number(v) / 1000 + "k" : String(v)
+            }
             axisLine={false}
             tickLine={false}
           />
@@ -54,20 +91,49 @@ export function SpendingChart({
           />
           <Bar
             dataKey="amount"
-            fill="#91aa72"
+            fill="#a4d4bd"
+            maxBarSize={46}
+            isAnimationActive={false}
             radius={[5, 5, 0, 0]}
             onClick={(_entry, index) => onSelect?.(points[index].period)}
             cursor={onSelect ? "pointer" : "default"}
-          />
+          >
+            {points.map((p, i) => (
+              <Cell
+                key={p.period}
+                fill={
+                  i === points.length - 1 && points.length === 6 && !onSelect
+                    ? "#116653"
+                    : "#a4d4bd"
+                }
+              />
+            ))}
+          </Bar>
         </BarChart>
       </ResponsiveContainer>
-      <div className="sr-only">
-        {points.map((p) => (
-          <button key={p.period} onClick={() => onSelect?.(p.period)}>
-            {monthLabel(p.period)}: {rupees(p.amount)}
-          </button>
-        ))}
-      </div>
+      {!onSelect && (
+        <ul className="sr-only">
+          {points.map((p) => (
+            <li key={p.period}>
+              {monthLabel(p.period)}: {rupees(p.amount)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {onSelect && (
+        <div className="grid grid-cols-4 gap-2 sm:grid-cols-6 xl:grid-cols-12">
+          {points.map((p) => (
+            <button
+              className="rounded-lg bg-[#f1f5f3] py-3 text-xs hover:bg-[#daeae3]"
+              key={p.period}
+              onClick={() => onSelect(p.period)}
+            >
+              {monthLabel(p.period).split(" ")[0]}
+              <strong className="block">{rupees(p.amount)}</strong>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -80,67 +146,45 @@ export function CategoryChart({
   total?: string;
   onSelect?: (name: string) => void;
 }) {
-  if (!items.length)
-    return (
-      <p className="muted py-14 text-center">
-        Your first expense will appear here.
-      </p>
-    );
+  const rows = items
+    .filter((x) => Number(x.amount) > 0)
+    .sort((a, b) => Number(b.amount) - Number(a.amount));
+  if (!rows.length)
+    return <p className="muted py-12">Add an expense to see the breakdown.</p>;
   return (
-    <div className="flex flex-wrap items-center justify-center gap-5">
-      <div
-        className="relative h-52 w-52"
-        role="img"
-        aria-label="Expense category breakdown"
-      >
-        <ResponsiveContainer width="100%" height="100%">
-          <PieChart>
-            <Pie
-              data={items.map((x) => ({ ...x, amount: Number(x.amount) }))}
-              dataKey="amount"
-              nameKey="name"
-              innerRadius={57}
-              outerRadius={85}
-              paddingAngle={2}
-              onClick={(entry) => onSelect?.(String(entry.name))}
-            >
-              {items.map((x, i) => (
-                <Cell
-                  key={x.name}
-                  fill={colors[i % colors.length]}
-                  cursor="pointer"
-                />
-              ))}
-            </Pie>
-            <Tooltip formatter={(v) => rupees(Number(v))} />
-          </PieChart>
-        </ResponsiveContainer>
-        {total && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-            <span className="text-[9px] text-[#8b9780]">TOTAL EXPENSES</span>
-            <strong className="mt-1 text-lg tracking-tight">
-              {rupees(total)}
-            </strong>
-          </div>
-        )}
-      </div>
-      <div className="min-w-44 flex-1 space-y-3">
-        {items.map((x, i) => (
-          <button
-            key={x.name}
-            className="flex w-full items-center gap-2 text-left text-xs"
-            title={`${x.name}: ${rupees(x.amount)} (${x.share || "0.0"}%)`}
-            onClick={() => onSelect?.(x.name)}
-          >
-            <span
-              className="h-2.5 w-2.5 rounded"
-              style={{ background: colors[i % colors.length] }}
-            />
-            {x.name}
-            <strong className="ml-auto">{rupees(x.amount)}</strong>
+    <div className="breakdown">
+      {rows.map((x, i) => {
+        const share =
+          Number(total) > 0
+            ? (Number(x.amount) * 100) / Number(total)
+            : Number(x.share || 0);
+        const body = (
+          <>
+            <span className="flex items-center gap-2">
+              {x.name}
+              <span className="muted">{share.toFixed(0)}%</span>
+              <strong className="ml-auto">{rupees(x.amount)}</strong>
+              {onSelect && <ChevronRight size={15} />}
+            </span>
+            <span className="track">
+              <span
+                style={{
+                  width: Math.min(100, share) + "%",
+                  background:
+                    categories[x.name]?.[1] ?? colors[i % colors.length],
+                }}
+              />
+            </span>
+          </>
+        );
+        return onSelect ? (
+          <button key={x.name} onClick={() => onSelect(x.name)}>
+            {body}
           </button>
-        ))}
-      </div>
+        ) : (
+          <div key={x.name}>{body}</div>
+        );
+      })}
     </div>
   );
 }

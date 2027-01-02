@@ -2,11 +2,12 @@ import { test, expect, type Page } from "@playwright/test";
 
 const password = "browser-test-password";
 const headings = {
-  Dashboard: "A clearer picture of home.",
-  "Household Help": "A little help. A lot of care.",
-  "Manage Expenses": "Keep your month in order.",
-  Reports: "Everything, accounted for.",
-  "Household Assistant": "A little help with the details.",
+  Overview: "Overview",
+  "Household Help": "Household help",
+  Expenses: "Expenses",
+  Payments: "Payments",
+  Reports: "Reports",
+  Assistant: "Assistant",
 };
 const title = (page: Page, section: keyof typeof headings) =>
   page.getByRole("heading", { level: 1, name: headings[section] });
@@ -19,7 +20,7 @@ async function signUp(page: Page, name: string) {
   await page.getByLabel("Email address").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
-  await expect(title(page, "Dashboard")).toBeVisible();
+  await expect(title(page, "Overview")).toBeVisible();
   return email;
 }
 /** Another device: writes to the same household without this page knowing. */
@@ -72,7 +73,7 @@ test("sections switch without a reload and each visit starts clean", async ({
     salary: "9000",
   });
   await page.reload();
-  await expect(title(page, "Dashboard")).toBeVisible();
+  await expect(title(page, "Overview")).toBeVisible();
 
   const loaderSeen = await watchFor(page, "Getting your home in order");
   await page.getByText("Asha QA", { exact: true }).click();
@@ -86,24 +87,24 @@ test("sections switch without a reload and each visit starts clean", async ({
     page.getByRole("heading", { name: "Your household team" }),
   ).toBeVisible();
 
-  await link(page, "Manage Expenses").click();
+  await link(page, "Expenses").click();
   const category = page.getByRole("combobox", {
     name: "Category",
     exact: true,
   });
   await category.selectOption({ label: "Utilities" });
-  await link(page, "Household Assistant").click();
-  await expect(title(page, "Household Assistant")).toBeVisible();
+  await link(page, "Assistant").click();
+  await expect(title(page, "Assistant")).toBeVisible();
   await page.goBack();
-  await expect(title(page, "Manage Expenses")).toBeVisible();
+  await expect(title(page, "Expenses")).toBeVisible();
   await expect(category).toHaveValue("");
   await page.goForward();
-  await expect(title(page, "Household Assistant")).toBeVisible();
+  await expect(title(page, "Assistant")).toBeVisible();
 
   // A switch starts at the top of the new section.
   await page.setViewportSize({ width: 1280, height: 400 });
-  await link(page, "Dashboard").click();
-  await expect(title(page, "Dashboard")).toBeVisible();
+  await link(page, "Overview").click();
+  await expect(title(page, "Overview")).toBeVisible();
   await page.mouse.move(800, 200);
   await page.mouse.wheel(0, 600);
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(200);
@@ -115,11 +116,12 @@ test("sections switch without a reload and each visit starts clean", async ({
   expect(await loaderSeen()).toBe(false);
 
   for (const [path, section] of [
-    ["/dashboard", "Dashboard"],
+    ["/dashboard", "Overview"],
     ["/dashboard/overview", "Household Help"],
-    ["/dashboard/expenses", "Manage Expenses"],
+    ["/dashboard/expenses", "Expenses"],
+    ["/dashboard/payments", "Payments"],
     ["/dashboard/reports", "Reports"],
-    ["/dashboard/chat", "Household Assistant"],
+    ["/dashboard/chat", "Assistant"],
   ] as const) {
     expect((await page.goto(path))?.status()).toBe(200);
     await expect(title(page, section)).toBeVisible();
@@ -145,11 +147,11 @@ test("a failed refresh keeps the records and warns; a stale edit is refused", as
   const id = await subcategory(page, "Utilities", "Electricity");
   await write(page, `/expenses/${id}`, { amount: "1200" });
   await page.reload();
-  await expect(title(page, "Dashboard")).toBeVisible();
+  await expect(title(page, "Overview")).toBeVisible();
 
   await page.route("**/api/**", (route) => route.abort());
-  await link(page, "Manage Expenses").click();
-  await expect(title(page, "Manage Expenses")).toBeVisible();
+  await link(page, "Expenses").click();
+  await expect(title(page, "Expenses")).toBeVisible();
   await expect(page.getByText("may be out of date")).toBeVisible();
   await expect(page.getByRole("button", { name: /Utilities/ })).toContainText(
     "₹1,200",
@@ -177,7 +179,7 @@ test("a failed refresh keeps the records and warns; a stale edit is refused", as
   // Switching away and back is enough to recover.
   await link(page, "Reports").click();
   await expect(title(page, "Reports")).toBeVisible();
-  await link(page, "Manage Expenses").click();
+  await link(page, "Expenses").click();
   await expect(page.getByRole("button", { name: /Utilities/ })).toContainText(
     "₹2,500",
   );

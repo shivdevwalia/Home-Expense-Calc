@@ -19,7 +19,8 @@ import {
   LogOut,
   MessageCircle,
   X,
-  Leaf,
+  ReceiptText,
+  MoreHorizontal,
 } from "lucide-react";
 import { ProfileControl } from "@/components/profile-control";
 import { api, type AuthSession } from "@/lib/api";
@@ -35,7 +36,7 @@ import {
 export const navigation = [
   {
     key: "dashboard",
-    label: "Dashboard",
+    label: "Overview",
     icon: LayoutDashboard,
     href: "/dashboard",
   },
@@ -47,9 +48,15 @@ export const navigation = [
   },
   {
     key: "expenses",
-    label: "Manage Expenses",
+    label: "Expenses",
     icon: Wallet,
     href: "/dashboard/expenses",
+  },
+  {
+    key: "payments",
+    label: "Payments",
+    icon: ReceiptText,
+    href: "/dashboard/payments",
   },
   {
     key: "reports",
@@ -59,7 +66,7 @@ export const navigation = [
   },
   {
     key: "chat",
-    label: "Household Assistant",
+    label: "Assistant",
     icon: MessageCircle,
     href: "/dashboard/chat",
   },
@@ -77,7 +84,7 @@ type WorkspaceData = Records & {
   session: AuthSession;
   load: () => Promise<void>;
   shellError: string;
-  toggleMenu: () => void;
+
   person: Person | null;
   setPerson: (person: Person | null) => void;
   year: number;
@@ -215,8 +222,15 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     );
   return (
     <>
+      {menu && (
+        <button
+          aria-label="Dismiss navigation"
+          className="fixed inset-0 z-30 bg-black/35 lg:hidden"
+          onClick={() => setMenu(false)}
+        />
+      )}
       <aside
-        className={`${menu ? "translate-x-0" : "-translate-x-full"} fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-[#e3e7dc] bg-white p-6 transition-transform lg:translate-x-0`}
+        className={`sidebar fixed inset-y-0 left-0 z-40 flex w-60 flex-col overflow-y-auto bg-white px-4 py-6 ${menu ? "" : "invisible lg:visible"}`}
       >
         <button
           className="absolute right-3 top-3 lg:hidden"
@@ -225,37 +239,31 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         >
           <X size={16} />
         </button>
-        <Link href="/dashboard" className="mb-12 flex items-center gap-3">
-          <span className="rounded-xl bg-[#294335] p-2.5 text-white">
-            <House size={22} />
+        <Link href="/dashboard" className="brand">
+          <span>
+            <House size={23} />
           </span>
-          <strong className="text-sm">
-            Home Expense
-            <br />
-            <span className="eyebrow">Calculator</span>
-          </strong>
+          Home Expense
         </Link>
-        <p className="eyebrow mb-5 px-3">Your workspace</p>
-        <nav className="grid gap-2">
+        <nav className="mt-12 grid gap-1">
           {navigation.map((n) => (
             <Link
               key={n.key}
               href={n.href}
-              className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm ${section === n.key ? "bg-[#e9f0dc] font-semibold" : "text-[#7d8977] hover:bg-[#f4f6ef]"}`}
+              aria-current={section === n.key ? "page" : undefined}
+              onClick={() => setMenu(false)}
             >
-              <n.icon size={18} />
+              <n.icon size={19} />
               {n.label}
+              {n.key === "payments" && records.payments.length > 0 && (
+                <span aria-hidden className="count">
+                  {records.payments.length}
+                </span>
+              )}
             </Link>
           ))}
         </nav>
-        <div className="mt-auto">
-          <div className="mb-5 rounded-xl bg-[#f4f6ed] p-5">
-            <Leaf size={23} />
-            <h2 className="mt-3 text-sm">A little more peace of mind.</h2>
-            <p className="muted mt-2 text-xs">
-              A clear picture of your home, one month at a time.
-            </p>
-          </div>
+        <div className="mt-auto pt-8">
           <button
             className="muted flex items-center gap-3 p-3"
             onClick={() =>
@@ -270,22 +278,46 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             <LogOut size={17} />
             Log out
           </button>
-          <div className="mt-4 border-t border-[#e3e7dc] pt-5">
+          <div className="account">
             <ProfileControl csrf={session.csrf} />
             <p className="truncate text-xs font-semibold">
               {session.user.email}
             </p>
-            <p className="muted text-xs">Your personal workspace</p>
+            <p className="muted text-xs">My household</p>
           </div>
         </div>
       </aside>
+      <nav aria-label="Quick links" className="mobile-nav lg:hidden">
+        {["dashboard", "overview", "expenses", "payments"].map((key, i) => {
+          const item = navigation.find((n) => n.key === key)!;
+          const Icon = item.icon;
+          return (
+            <Link
+              href={item.href}
+              key={key}
+              aria-current={section === key ? "page" : undefined}
+            >
+              <Icon size={21} />
+              {["Home", "Team", "Expenses", "Payments"][i]}
+            </Link>
+          );
+        })}
+        <button
+          aria-label="Open navigation"
+          aria-expanded={menu}
+          onClick={() => setMenu(true)}
+        >
+          <MoreHorizontal size={21} />
+          More
+        </button>
+      </nav>
       <WorkspaceContext.Provider
         value={{
           ...records,
           session,
           load,
           shellError: error,
-          toggleMenu: () => setMenu((v) => !v),
+
           person,
           setPerson,
           year,

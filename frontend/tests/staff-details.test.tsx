@@ -52,8 +52,7 @@ const details = (person: Person) => (
     onSaved={async () => {}}
   />
 );
-const bar = (name: string) =>
-  screen.findByRole("button", { name, hidden: true });
+const bar = (name: string) => screen.findByText(name);
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -96,7 +95,7 @@ it("updates the salary chart for another year, person or saved salary", async ()
   const view = render(details(meera));
   await bar("Nov 2026: ₹8,500");
   expect(
-    screen.getByRole("img", { name: "Monthly household expenses" }),
+    screen.getByRole("group", { name: "Monthly base salary" }),
   ).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Salary history year"), {
     target: { value: "2025" },

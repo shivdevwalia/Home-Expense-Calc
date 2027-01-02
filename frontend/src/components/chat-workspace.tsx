@@ -238,7 +238,7 @@ export function ChatWorkspace({
   }
   return (
     <div className="grid min-w-0 gap-5 xl:grid-cols-[230px_minmax(0,1fr)]">
-      <aside className="card">
+      <aside className="card max-xl:order-last">
         <Button
           variant="outline"
           className="w-full"
@@ -272,7 +272,7 @@ export function ChatWorkspace({
           <div>
             <h2>Your household assistant</h2>
             <p className="muted text-xs">
-              Real records. Clear answers. You approve every financial change.
+              Review each proposed change before it’s saved.
             </p>
           </div>
         </div>
@@ -467,6 +467,16 @@ export function ChatWorkspace({
             Ask about your household
             <textarea
               className="min-h-24 w-full rounded-lg border border-[#dce3d3] bg-white p-3 font-[inherit]"
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               required
